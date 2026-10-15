@@ -26,12 +26,12 @@ export function EyePauseTracker({ active, fullMode }: { active: boolean; fullMod
       const dt = previous ? Math.min(2.5, (now - previous) / 16.67) : 1;
       previous = now;
       turns.forEach((turn) => {
-        turn.vx += ((turn.tx - turn.x) * .064 - turn.vx * .175) * dt;
-        turn.vy += ((turn.ty - turn.y) * .064 - turn.vy * .175) * dt;
+        turn.vx += ((turn.tx - turn.x) * .16 - turn.vx * .28) * dt;
+        turn.vy += ((turn.ty - turn.y) * .16 - turn.vy * .28) * dt;
         turn.x += turn.vx * dt;
         turn.y += turn.vy * dt;
-        turn.button.style.setProperty("--eye-look-x", `${clamp(turn.x, -.8, .8) * 2.1}px`);
-        turn.button.style.setProperty("--eye-look-y", `${clamp(turn.y, -.8, .8) * 1.8}px`);
+        turn.button.style.setProperty("--eye-look-x", `${clamp(turn.x, -.85, .85) * 3.2}px`);
+        turn.button.style.setProperty("--eye-look-y", `${clamp(turn.y, -.85, .85) * 2.6}px`);
         turn.button.style.setProperty("--eye-squint", `${.9 + Math.abs(turn.x) * .1}`);
       });
       frame = requestAnimationFrame(draw);

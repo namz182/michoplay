@@ -6,7 +6,7 @@ type Engine = { setShape: (shape: Shape) => void };
 
 const SHAPES: Shape[] = ["flower", "star", "heart", "hexagon", "diamond"];
 const LABEL: Record<Shape, string> = { flower: "Flower", star: "Star", heart: "Heart", hexagon: "Hexagon", diamond: "Diamond" };
-const DOTS = 1900;
+const DOTS = 3600;
 
 function inside(shape: Shape, x: number, y: number) {
   const radius = Math.hypot(x, y);
@@ -37,9 +37,15 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
   const engine = useRef<Engine | null>(null);
   const bandsRef = useRef(bands);
   const playingRef = useRef(playing);
+  const colorRef = useRef("#cfc2ff");
   const [shape, setShape] = useState<Shape>("flower");
+  const [color, setColor] = useState(() => {
+    try { return localStorage.getItem("michoplay-visualizer-color") || "#cfc2ff"; }
+    catch { return "#cfc2ff"; }
+  });
   bandsRef.current = bands;
   playingRef.current = playing;
+  colorRef.current = color;
 
   useEffect(() => {
     const element = canvas.current;
@@ -51,7 +57,7 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
     let dpr = 1;
     let frame = 0;
     const pointer = { x: 99, y: 99, active: false };
-    let particles = sample("flower").map((point, index): Dot => ({ x: point.x, y: point.y, vx: 0, vy: 0, homeX: point.x, homeY: point.y, band: index % 32 }));
+    let particles = sample("flower").map((point, index): Dot => ({ x: point.x, y: point.y, vx: 0, vy: 0, homeX: point.x, homeY: point.y, band: Math.min(31, Math.floor(index / DOTS * 32)) }));
     const resize = () => {
       const bounds = element.getBoundingClientRect();
       width = Math.max(1, bounds.width);
@@ -85,10 +91,12 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
       const cx = width / 2;
       const cy = height / 2;
       context.clearRect(0, 0, width, height);
-      context.fillStyle = "#cfc2ff";
+      context.fillStyle = colorRef.current;
       for (const particle of particles) {
         const band = playingRef.current ? Math.max(0, Math.min(1, spectrum[particle.band] ?? 0)) : 0;
-        const shapePulse = 1 + band * (.34 + (particle.band % 5) * .024) + energy * .16;
+        const edge = Math.min(1, Math.hypot(particle.homeX, particle.homeY) * .9);
+        const edgeResponse = .12 + edge * .88;
+        const shapePulse = 1 + band * (.48 + (particle.band % 5) * .025) * edgeResponse + energy * .12 * edgeResponse;
         const targetX = particle.homeX * shapePulse;
         const targetY = particle.homeY * shapePulse;
         let pushX = 0;
@@ -101,12 +109,12 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
           pushX = dx / distance * force;
           pushY = dy / distance * force;
         }
-        particle.vx = (particle.vx + (targetX - particle.x) * .092 + pushX) * .71;
-        particle.vy = (particle.vy + (targetY - particle.y) * .092 + pushY) * .71;
+        particle.vx = (particle.vx + (targetX - particle.x) * (.054 + edge * .076) + pushX) * .74;
+        particle.vy = (particle.vy + (targetY - particle.y) * (.054 + edge * .076) + pushY) * .74;
         particle.x += particle.vx;
         particle.y += particle.vy;
-        const dot = .5 + band * 1.36 + energy * .72;
-        context.globalAlpha = .42 + band * .58;
+        const dot = .72 + band * 1.12 * edgeResponse + energy * .44;
+        context.globalAlpha = .48 + band * .42 + edge * .1;
         context.fillRect(cx + particle.x * scale - dot / 2, cy + particle.y * scale - dot / 2, dot, dot);
       }
       context.globalAlpha = 1;
@@ -130,5 +138,5 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
 
   useEffect(() => { engine.current?.setShape(shape); }, [shape]);
 
-  return <button className="particle-visualizer" type="button" aria-label={`Visualizer shape ${LABEL[shape]}. Click to change shape.`} onClick={() => setShape((current) => SHAPES[(SHAPES.indexOf(current) + 1) % SHAPES.length])}><canvas ref={canvas}/><span>Shape: {LABEL[shape]} · click to change</span></button>;
+  return <div className="particle-visualizer"><button className="particle-canvas" type="button" aria-label={`Visualizer shape ${LABEL[shape]}. Click to change shape.`} onClick={() => setShape((current) => SHAPES[(SHAPES.indexOf(current) + 1) % SHAPES.length])}><canvas ref={canvas}/><span>Shape: {LABEL[shape]} · click to change</span></button><label className="particle-color"><span>Color</span><input type="color" value={color} aria-label="Visualizer color" onChange={(event) => { const next = event.target.value; setColor(next); try { localStorage.setItem("michoplay-visualizer-color", next); } catch {} }}/></label></div>;
 }

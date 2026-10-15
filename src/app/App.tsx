@@ -488,16 +488,16 @@ export default function App() {
           const newRect = row.getBoundingClientRect();
           const offsetX = oldRect ? oldRect.left - newRect.left : 0;
           const offsetY = oldRect ? oldRect.top - newRect.top : -22;
-          const delay = reduceMotion ? 0 : Math.min(340, (rowCount - index - 1) * 42);
+          const delay = reduceMotion ? 0 : Math.min(520, (rowCount - index - 1) * 64);
           row.animate([
-            { transform: `translate3d(${offsetX}px, ${offsetY - 15}px, 0) rotate(-3.6deg) scale(1.055)`, opacity: .52 },
-            { offset: .46, transform: "translate3d(4px, 5px, 0) rotate(1.15deg) scale(.99)", opacity: 1 },
-            { offset: .76, transform: "translate3d(-1px, -3px, 0) rotate(-.32deg) scale(1.008)" },
+            { transform: `translate3d(${offsetX + 8}px, ${offsetY - 30}px, 0) rotate(-5.8deg) scale(1.1)`, opacity: .42 },
+            { offset: .46, transform: "translate3d(6px, 8px, 0) rotate(1.8deg) scale(.985)", opacity: 1 },
+            { offset: .76, transform: "translate3d(-2px, -5px, 0) rotate(-.5deg) scale(1.012)" },
             { transform: "translate3d(0, 0, 0) rotate(0) scale(1)" },
-          ], { duration: reduceMotion ? 120 : 720, delay, easing: "cubic-bezier(.16,1,.3,1)", fill: "both" });
+          ], { duration: reduceMotion ? 120 : 980, delay, easing: "cubic-bezier(.16,1,.3,1)", fill: "both" });
         });
       }
-      motionTimer = window.setTimeout(() => list.classList.remove("queue-magnetic-settle", "queue-shuffling"), motion === "shuffle" ? 1120 : 580);
+      motionTimer = window.setTimeout(() => list.classList.remove("queue-magnetic-settle", "queue-shuffling"), motion === "shuffle" ? 1600 : 580);
     }
     rectTimer = window.requestAnimationFrame(() => {
       const next = new Map<number, DOMRect>();
@@ -506,11 +506,9 @@ export default function App() {
     });
     const onPointerDown = (event: globalThis.PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      const grip = target?.closest(".queue-grip");
       const row = target?.closest<HTMLElement>(".queue-row");
-      if (!grip || !row || event.button !== 0) return;
-      event.preventDefault();
-      row.setPointerCapture?.(event.pointerId);
+      const handle = target?.closest(".queue-grip, .queue-song");
+      if (!handle || !row || target?.closest(".queue-actions") || event.button !== 0) return;
       const initialRows = rows();
       const source = initialRows.indexOf(row);
       if (source < 0) return;
@@ -519,16 +517,24 @@ export default function App() {
       let targetRow: HTMLElement | null = null;
       let insertAfter = false;
       let moved = false;
-      list.classList.add("queue-drag-active");
-      row.classList.add("pointer-dragging");
+      let suppressClick: ((click: globalThis.MouseEvent) => void) | undefined;
       const clearTarget = () => initialRows.forEach((item) => item.classList.remove("magnetic-before", "magnetic-after"));
       const move = (pointer: globalThis.PointerEvent) => {
         const dx = pointer.clientX - startX;
         const dy = pointer.clientY - startY;
-        if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+        if (!moved && Math.abs(dx) + Math.abs(dy) > 5) {
+          moved = true;
+          pointer.preventDefault();
+          row.setPointerCapture?.(pointer.pointerId);
+          list.classList.add("queue-drag-active");
+          row.classList.add("pointer-dragging");
+          suppressClick = (click: globalThis.MouseEvent) => { click.preventDefault(); click.stopImmediatePropagation(); };
+          document.addEventListener("click", suppressClick, true);
+        }
+        if (!moved) return;
         row.style.setProperty("--drag-x", `${dx}px`);
         row.style.setProperty("--drag-y", `${dy}px`);
-        row.style.setProperty("--drag-tilt", `${Math.max(-4, Math.min(4, dx / 18))}deg`);
+        row.style.setProperty("--drag-tilt", `${Math.max(-6, Math.min(6, dx / 10 + (dy >= 0 ? 1.8 : -1.8)))}deg`);
         const element = document.elementFromPoint(pointer.clientX, pointer.clientY);
         const candidate = element?.closest<HTMLElement>(".queue-row") ?? null;
         clearTarget();
@@ -542,6 +548,7 @@ export default function App() {
         document.removeEventListener("pointermove", move);
         document.removeEventListener("pointerup", finish);
         document.removeEventListener("pointercancel", finish);
+        if (suppressClick) window.setTimeout(() => document.removeEventListener("click", suppressClick!, true), 0);
         clearTarget();
         list.classList.remove("queue-drag-active");
         row.classList.remove("pointer-dragging");
