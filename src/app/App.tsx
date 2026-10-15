@@ -188,6 +188,7 @@ export default function App() {
   const completedYoutubeDownloads = useRef(new Set<string>());
   const queueMotion = useRef<"drop" | "shuffle" | null>(null);
   const previousQueueSignature = useRef("");
+  const previousQueueRects = useRef(new Map<number, DOMRect>());
   const isAndroid = useMemo(() => /android/i.test(navigator.userAgent), []);
   const selectedPlaylist = page.detail?.kind === "playlist" ? playlists.find((item) => item.id === page.detail?.key) : undefined;
   const youtubePlaylist = playlists.find((item) => item.name.trim().toLocaleLowerCase() === "youtube");
@@ -205,6 +206,12 @@ export default function App() {
     try { await action(); setPlayer(await api.state()); setMessage(""); }
     catch (error) { setMessage(String(error)); }
   }, []);
+  const shuffleQueue = useCallback(() => {
+    // Mark this before the backend snapshot returns, so the new order and its
+    // motion are committed in the same rendered frame.
+    queueMotion.current = "shuffle";
+    return run(api.shuffle);
+  }, [run]);
   useEffect(() => { if (player.volume > 0) lastAudibleVolume.current = player.volume; }, [player.volume]);
   function setVolume(volume: number) {
     localStorage.setItem("michoplay-volume", JSON.stringify(volume));
@@ -420,7 +427,7 @@ export default function App() {
       } else if (modified && !event.altKey && !event.shiftKey && key === "arrowright") {
         event.preventDefault(); if (tracks.length) void run(api.next);
       } else if (modified && !event.altKey && event.shiftKey && key === "s") {
-        event.preventDefault(); if (tracks.length) void run(api.shuffle);
+        event.preventDefault(); if (tracks.length) void shuffleQueue();
       } else if (modified && !event.altKey && !event.shiftKey && key === "r") {
         event.preventDefault(); if (tracks.length) void run(api.repeat);
       } else if (modified && !event.altKey && !event.shiftKey && key === "k") {
@@ -445,6 +452,13 @@ export default function App() {
     return () => { active = false; window.clearInterval(timer); };
   }, [fullMode, fullVisualizer]);
   useEffect(() => {
+    const markShuffle = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('button[aria-label="Shuffle"]')) queueMotion.current = "shuffle";
+    };
+    document.addEventListener("pointerdown", markShuffle, { passive: true });
+    return () => document.removeEventListener("pointerdown", markShuffle);
+  }, []);
+  useEffect(() => {
     const list = document.querySelector<HTMLElement>(".queue-list");
     if (!list) return;
     const signature = player.queue.join(",");
@@ -456,20 +470,45 @@ export default function App() {
     rows().forEach((row, index) => {
       row.draggable = false;
       row.style.setProperty("--queue-order", String(index));
+      row.querySelector(".queue-grip")?.setAttribute("title", "Drag to reorder");
     });
     let motionTimer: number | undefined;
+    let rectTimer: number | undefined;
     if (motion) {
       list.classList.remove("queue-magnetic-settle", "queue-shuffling");
       void list.offsetWidth;
       list.classList.add(motion === "shuffle" ? "queue-shuffling" : "queue-magnetic-settle");
-      motionTimer = window.setTimeout(() => list.classList.remove("queue-magnetic-settle", "queue-shuffling"), motion === "shuffle" ? 620 : 460);
+      if (motion === "shuffle") {
+        const rowCount = rows().length;
+        const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        rows().forEach((row, index) => {
+          const oldRect = previousQueueRects.current.get(player.queue[index]);
+          const newRect = row.getBoundingClientRect();
+          const offsetX = oldRect ? oldRect.left - newRect.left : 0;
+          const offsetY = oldRect ? oldRect.top - newRect.top : -22;
+          const delay = reduceMotion ? 0 : Math.min(340, (rowCount - index - 1) * 42);
+          row.animate([
+            { transform: `translate3d(${offsetX}px, ${offsetY - 15}px, 0) rotate(-3.6deg) scale(1.055)`, opacity: .52 },
+            { offset: .46, transform: "translate3d(4px, 5px, 0) rotate(1.15deg) scale(.99)", opacity: 1 },
+            { offset: .76, transform: "translate3d(-1px, -3px, 0) rotate(-.32deg) scale(1.008)" },
+            { transform: "translate3d(0, 0, 0) rotate(0) scale(1)" },
+          ], { duration: reduceMotion ? 120 : 720, delay, easing: "cubic-bezier(.16,1,.3,1)", fill: "both" });
+        });
+      }
+      motionTimer = window.setTimeout(() => list.classList.remove("queue-magnetic-settle", "queue-shuffling"), motion === "shuffle" ? 1120 : 580);
     }
+    rectTimer = window.requestAnimationFrame(() => {
+      const next = new Map<number, DOMRect>();
+      rows().forEach((row, index) => next.set(player.queue[index], row.getBoundingClientRect()));
+      previousQueueRects.current = next;
+    });
     const onPointerDown = (event: globalThis.PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       const grip = target?.closest(".queue-grip");
       const row = target?.closest<HTMLElement>(".queue-row");
       if (!grip || !row || event.button !== 0) return;
       event.preventDefault();
+      row.setPointerCapture?.(event.pointerId);
       const initialRows = rows();
       const source = initialRows.indexOf(row);
       if (source < 0) return;
@@ -504,6 +543,7 @@ export default function App() {
         clearTarget();
         list.classList.remove("queue-drag-active");
         row.classList.remove("pointer-dragging");
+        if (row.hasPointerCapture?.(event.pointerId)) row.releasePointerCapture(event.pointerId);
         row.style.removeProperty("--drag-x"); row.style.removeProperty("--drag-y"); row.style.removeProperty("--drag-tilt");
         if (!moved || !targetRow) return;
         const destination = initialRows.indexOf(targetRow) + (insertAfter ? 1 : 0);
@@ -518,7 +558,7 @@ export default function App() {
       document.addEventListener("pointercancel", finish);
     };
     list.addEventListener("pointerdown", onPointerDown);
-    return () => { if (motionTimer) window.clearTimeout(motionTimer); list.removeEventListener("pointerdown", onPointerDown); };
+    return () => { if (motionTimer) window.clearTimeout(motionTimer); if (rectTimer) window.cancelAnimationFrame(rectTimer); list.removeEventListener("pointerdown", onPointerDown); };
   }, [player.queue, player.shuffle, run]);
   useEffect(() => { localStorage.setItem("michoplay-library-roots", JSON.stringify(roots)); }, [roots]);
   useEffect(() => {
@@ -1014,7 +1054,7 @@ export default function App() {
                 {!globalYoutubeDownloadRequested.includes(result.url) && !youtubeDownloads.some((download) => download.url === result.url && !["failed", "cancelled"].includes(download.status)) && <button className="youtube-result-download" aria-label={`Download ${result.title}`} onClick={() => requestYoutubeDownload(result)}><Download size={14}/><span>Download</span></button>}
               </article>)}</div>
               : youtubeQuery.trim() ? <p className="youtube-search-empty">No videos found. Try a different title or link.</p> : null}
-          </section>}<div className="collection-tools"><div className="play-actions"><button className={`primary-play ${collectionTracks.some((track) => track.id === player.currentTrackId) ? "is-playing" : ""}`} aria-label={collectionTracks.some((track) => track.id === player.currentTrackId) && player.isPlaying ? `Pause ${heading}` : `Play ${heading}`} disabled={!visibleTracks.length} onClick={() => { if (collectionTracks.some((track) => track.id === player.currentTrackId)) void run(api.toggle); else if (sortedVisibleTracks[0]) playCollection(sortedVisibleTracks[0]); }}>{collectionTracks.some((track) => track.id === player.currentTrackId) && player.isPlaying ? <Pause size={20} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button><button className={`round-button shuffle-control ${player.shuffle ? "active" : ""}`} aria-label="Shuffle" disabled={!visibleTracks.length} onClick={() => void run(api.shuffle)}><Shuffle size={18}/></button>{selectedPlaylist && <><button className="text-action" onClick={() => newPlaylist(undefined, selectedPlaylist)}><Pencil size={14}/>Rename</button><button className="icon-button" aria-label="Delete playlist" onClick={() => confirmDeletePlaylist(selectedPlaylist)}><Trash2 size={16}/></button></>}</div><div className="collection-tools-right"><label className="collection-search"><Search size={15}/><input aria-label={`Search in ${heading}`} placeholder={`Search in ${heading}`} value={inlineSearch} onChange={(event) => setInlineSearch(event.target.value)}/>{inlineSearch && <button className="icon-button" aria-label="Clear collection search" onClick={() => setInlineSearch("")}><X size={14}/></button>}</label><div className="sort-control"><button className={`sort-trigger ${sortMenuOpen ? "open" : ""}`} aria-label={`Sort by ${trackSortOptions.find((option) => option.key === sortBy)?.label}`} aria-expanded={sortMenuOpen} onClick={() => setSortMenuOpen((open) => !open)}><span>{trackSortOptions.find((option) => option.key === sortBy)?.label}</span><ListFilter size={15}/></button>{sortMenuOpen && <div className="sort-menu" role="menu"><strong className="sort-menu-heading">Sort by</strong>{trackSortOptions.map((option) => <button key={option.key} role="menuitemradio" aria-checked={sortBy === option.key} className={`sort-menu-option ${sortBy === option.key ? "selected" : ""}`} onClick={() => { setSortBy(option.key); localStorage.setItem("michoplay-collection-sort", JSON.stringify(option.key)); setSortMenuOpen(false); }}><span>{option.label}</span>{sortBy === option.key && <Check size={15}/>}</button>)}<span className="sort-menu-divider"/><strong className="sort-menu-heading">View as</strong><button role="menuitemradio" aria-checked={!compact} className={`sort-menu-option view-option ${!compact ? "selected" : ""}`} onClick={() => { setCompact(false); setSortMenuOpen(false); }}><List size={15}/><span>List</span>{!compact && <Check size={15}/>}</button><button role="menuitemradio" aria-checked={compact} className={`sort-menu-option view-option ${compact ? "selected" : ""}`} onClick={() => { setCompact(true); setSortMenuOpen(false); }}><AlignJustify size={15}/><span>Compact</span>{compact && <Check size={15}/>}</button></div>}</div></div></div>{rows(sortedVisibleTracks, page.section === "Favorites" ? "No favorites yet" : page.section === "Recently Played" ? "No listening history yet" : "No songs here")}</> : page.section === "Home" ? <div className="home-section android-home">
+          </section>}<div className="collection-tools"><div className="play-actions"><button className={`primary-play ${collectionTracks.some((track) => track.id === player.currentTrackId) ? "is-playing" : ""}`} aria-label={collectionTracks.some((track) => track.id === player.currentTrackId) && player.isPlaying ? `Pause ${heading}` : `Play ${heading}`} disabled={!visibleTracks.length} onClick={() => { if (collectionTracks.some((track) => track.id === player.currentTrackId)) void run(api.toggle); else if (sortedVisibleTracks[0]) playCollection(sortedVisibleTracks[0]); }}>{collectionTracks.some((track) => track.id === player.currentTrackId) && player.isPlaying ? <Pause size={20} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button><button className={`round-button shuffle-control ${player.shuffle ? "active" : ""}`} aria-label="Shuffle" disabled={!visibleTracks.length} onClick={() => void shuffleQueue()}><Shuffle size={18}/></button>{selectedPlaylist && <><button className="text-action" onClick={() => newPlaylist(undefined, selectedPlaylist)}><Pencil size={14}/>Rename</button><button className="icon-button" aria-label="Delete playlist" onClick={() => confirmDeletePlaylist(selectedPlaylist)}><Trash2 size={16}/></button></>}</div><div className="collection-tools-right"><label className="collection-search"><Search size={15}/><input aria-label={`Search in ${heading}`} placeholder={`Search in ${heading}`} value={inlineSearch} onChange={(event) => setInlineSearch(event.target.value)}/>{inlineSearch && <button className="icon-button" aria-label="Clear collection search" onClick={() => setInlineSearch("")}><X size={14}/></button>}</label><div className="sort-control"><button className={`sort-trigger ${sortMenuOpen ? "open" : ""}`} aria-label={`Sort by ${trackSortOptions.find((option) => option.key === sortBy)?.label}`} aria-expanded={sortMenuOpen} onClick={() => setSortMenuOpen((open) => !open)}><span>{trackSortOptions.find((option) => option.key === sortBy)?.label}</span><ListFilter size={15}/></button>{sortMenuOpen && <div className="sort-menu" role="menu"><strong className="sort-menu-heading">Sort by</strong>{trackSortOptions.map((option) => <button key={option.key} role="menuitemradio" aria-checked={sortBy === option.key} className={`sort-menu-option ${sortBy === option.key ? "selected" : ""}`} onClick={() => { setSortBy(option.key); localStorage.setItem("michoplay-collection-sort", JSON.stringify(option.key)); setSortMenuOpen(false); }}><span>{option.label}</span>{sortBy === option.key && <Check size={15}/>}</button>)}<span className="sort-menu-divider"/><strong className="sort-menu-heading">View as</strong><button role="menuitemradio" aria-checked={!compact} className={`sort-menu-option view-option ${!compact ? "selected" : ""}`} onClick={() => { setCompact(false); setSortMenuOpen(false); }}><List size={15}/><span>List</span>{!compact && <Check size={15}/>}</button><button role="menuitemradio" aria-checked={compact} className={`sort-menu-option view-option ${compact ? "selected" : ""}`} onClick={() => { setCompact(true); setSortMenuOpen(false); }}><AlignJustify size={15}/><span>Compact</span>{compact && <Check size={15}/>}</button></div>}</div></div></div>{rows(sortedVisibleTracks, page.section === "Favorites" ? "No favorites yet" : page.section === "Recently Played" ? "No listening history yet" : "No songs here")}</> : page.section === "Home" ? <div className="home-section android-home">
             {isAndroid && <div className="mobile-filter-row home-filter-row" role="tablist" aria-label="Home content filters">{(["All", "Folders", "Albums"] as const).map((filter) => <button key={filter} role="tab" aria-selected={mobileHomeFilter === filter} className={mobileHomeFilter === filter ? "selected" : ""} onClick={() => setMobileHomeFilter(filter)}>{filter}</button>)}</div>}
             <div className="home-quick-grid home-library-links" aria-label="Library shortcuts">
               <button className="home-quick-card" onClick={() => navigate({ section: "Albums" })}><Cover className="home-quick-art" keys={albums[0] ? coverKeys(albums[0].tracks) : []} icon={<Disc3 size={21}/>}/><span><strong>Albums</strong><small>{albums.length} {albums.length === 1 ? "album" : "albums"}</small></span></button>

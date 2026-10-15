@@ -6,7 +6,7 @@ type Engine = { setShape: (shape: Shape) => void };
 
 const SHAPES: Shape[] = ["flower", "star", "heart", "hexagon", "diamond"];
 const LABEL: Record<Shape, string> = { flower: "Flower", star: "Star", heart: "Heart", hexagon: "Hexagon", diamond: "Diamond" };
-const DOTS = 1500;
+const DOTS = 1900;
 
 function inside(shape: Shape, x: number, y: number) {
   const radius = Math.hypot(x, y);
@@ -76,17 +76,19 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
     };
     const leave = () => { pointer.active = false; };
     const draw = () => {
-      const spectrum = bandsRef.current;
-      const low = spectrum.slice(0, 6).reduce((sum, value) => sum + value, 0) / 6 || 0;
-      const energy = playingRef.current ? low : 0;
-      const scale = Math.min(width, height) * (.34 + energy * .035);
+      const spectrum = bandsRef.current.map((value) => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0);
+      const low = spectrum.slice(0, 6).reduce((sum, value) => sum + value, 0) / 6;
+      const mids = spectrum.slice(6, 18).reduce((sum, value) => sum + value, 0) / 12;
+      const highs = spectrum.slice(18).reduce((sum, value) => sum + value, 0) / 14;
+      const energy = playingRef.current ? Math.min(1, low * .48 + mids * .36 + highs * .16) : 0;
+      const scale = Math.min(width, height) * (.405 + energy * .085);
       const cx = width / 2;
       const cy = height / 2;
       context.clearRect(0, 0, width, height);
       context.fillStyle = "#cfc2ff";
       for (const particle of particles) {
         const band = playingRef.current ? Math.max(0, Math.min(1, spectrum[particle.band] ?? 0)) : 0;
-        const shapePulse = 1 + band * (.12 + (particle.band % 5) * .014) + energy * .07;
+        const shapePulse = 1 + band * (.34 + (particle.band % 5) * .024) + energy * .16;
         const targetX = particle.homeX * shapePulse;
         const targetY = particle.homeY * shapePulse;
         let pushX = 0;
@@ -95,16 +97,16 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
           const dx = particle.x - pointer.x;
           const dy = particle.y - pointer.y;
           const distance = Math.hypot(dx, dy) || .001;
-          const force = Math.max(0, 1 - distance / .42) ** 2 * .018;
+          const force = Math.max(0, 1 - distance / .42) ** 2 * .027;
           pushX = dx / distance * force;
           pushY = dy / distance * force;
         }
-        particle.vx = (particle.vx + (targetX - particle.x) * .035 + pushX) * .78;
-        particle.vy = (particle.vy + (targetY - particle.y) * .035 + pushY) * .78;
+        particle.vx = (particle.vx + (targetX - particle.x) * .092 + pushX) * .71;
+        particle.vy = (particle.vy + (targetY - particle.y) * .092 + pushY) * .71;
         particle.x += particle.vx;
         particle.y += particle.vy;
-        const dot = .68 + band * 1.2 + energy * .35;
-        context.globalAlpha = .52 + band * .48;
+        const dot = .5 + band * 1.36 + energy * .72;
+        context.globalAlpha = .42 + band * .58;
         context.fillRect(cx + particle.x * scale - dot / 2, cy + particle.y * scale - dot / 2, dot, dot);
       }
       context.globalAlpha = 1;
