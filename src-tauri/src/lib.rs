@@ -995,12 +995,18 @@ impl PlayerCore {
             volume: self.volume,
             shuffle: self.shuffle,
             repeat_mode: self.repeat_mode.clone(),
-            queue: self
-                .queue
-                .iter()
-                .skip(self.current_queue_index.map(|index| index + 1).unwrap_or(0))
-                .copied()
-                .collect(),
+            queue: match self.current_queue_index {
+                Some(index) if self.queue.len() > 1 => self
+                    .queue
+                    .iter()
+                    .cycle()
+                    .skip(index + 1)
+                    .take(self.queue.len() - 1)
+                    .copied()
+                    .collect(),
+                Some(index) => self.queue.iter().skip(index + 1).copied().collect(),
+                None => self.queue.clone(),
+            },
             priority_queue: self.priority_queue.clone(),
             autoplay: self.autoplay,
             sleep_timer_remaining_ms: self.sleep_timer_deadline.and_then(|deadline| {

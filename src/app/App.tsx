@@ -183,6 +183,8 @@ export default function App() {
   const youtubeSearchCache = useRef(new Map<string, { results: YoutubeSearchResult[]; savedAt: number }>());
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const completedYoutubeDownloads = useRef(new Set<string>());
+  const queueMotion = useRef<"drop" | "shuffle" | null>(null);
+  const previousQueueSignature = useRef("");
   const isAndroid = useMemo(() => /android/i.test(navigator.userAgent), []);
   const selectedPlaylist = page.detail?.kind === "playlist" ? playlists.find((item) => item.id === page.detail?.key) : undefined;
   const youtubePlaylist = playlists.find((item) => item.name.trim().toLocaleLowerCase() === "youtube");
@@ -439,6 +441,82 @@ export default function App() {
     tick(); const timer = window.setInterval(tick, 400);
     return () => { active = false; window.clearInterval(timer); };
   }, []);
+  useEffect(() => {
+    const list = document.querySelector<HTMLElement>(".queue-list");
+    if (!list) return;
+    const signature = player.queue.join(",");
+    const changed = Boolean(previousQueueSignature.current) && previousQueueSignature.current !== signature;
+    const motion = queueMotion.current ?? (changed && player.shuffle ? "shuffle" : null);
+    previousQueueSignature.current = signature;
+    queueMotion.current = null;
+    const rows = () => Array.from(list.querySelectorAll<HTMLElement>(".queue-row"));
+    rows().forEach((row, index) => {
+      row.draggable = false;
+      row.style.setProperty("--queue-order", String(index));
+    });
+    let motionTimer: number | undefined;
+    if (motion) {
+      list.classList.remove("queue-magnetic-settle", "queue-shuffling");
+      void list.offsetWidth;
+      list.classList.add(motion === "shuffle" ? "queue-shuffling" : "queue-magnetic-settle");
+      motionTimer = window.setTimeout(() => list.classList.remove("queue-magnetic-settle", "queue-shuffling"), motion === "shuffle" ? 620 : 460);
+    }
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const grip = target?.closest(".queue-grip");
+      const row = target?.closest<HTMLElement>(".queue-row");
+      if (!grip || !row || event.button !== 0) return;
+      event.preventDefault();
+      const initialRows = rows();
+      const source = initialRows.indexOf(row);
+      if (source < 0) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let targetRow: HTMLElement | null = null;
+      let insertAfter = false;
+      let moved = false;
+      list.classList.add("queue-drag-active");
+      row.classList.add("pointer-dragging");
+      const clearTarget = () => initialRows.forEach((item) => item.classList.remove("magnetic-before", "magnetic-after"));
+      const move = (pointer: globalThis.PointerEvent) => {
+        const dx = pointer.clientX - startX;
+        const dy = pointer.clientY - startY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+        row.style.setProperty("--drag-x", `${dx}px`);
+        row.style.setProperty("--drag-y", `${dy}px`);
+        row.style.setProperty("--drag-tilt", `${Math.max(-4, Math.min(4, dx / 18))}deg`);
+        const element = document.elementFromPoint(pointer.clientX, pointer.clientY);
+        const candidate = element?.closest<HTMLElement>(".queue-row") ?? null;
+        clearTarget();
+        targetRow = candidate && candidate !== row ? candidate : null;
+        if (!targetRow) return;
+        const rect = targetRow.getBoundingClientRect();
+        insertAfter = pointer.clientY > rect.top + rect.height / 2;
+        targetRow.classList.add(insertAfter ? "magnetic-after" : "magnetic-before");
+      };
+      const finish = () => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", finish);
+        document.removeEventListener("pointercancel", finish);
+        clearTarget();
+        list.classList.remove("queue-drag-active");
+        row.classList.remove("pointer-dragging");
+        row.style.removeProperty("--drag-x"); row.style.removeProperty("--drag-y"); row.style.removeProperty("--drag-tilt");
+        if (!moved || !targetRow) return;
+        const destination = initialRows.indexOf(targetRow) + (insertAfter ? 1 : 0);
+        const to = destination - (source < destination ? 1 : 0);
+        if (to !== source) {
+          queueMotion.current = "drop";
+          void run(() => api.queueMove(source, to));
+        }
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", finish);
+      document.addEventListener("pointercancel", finish);
+    };
+    list.addEventListener("pointerdown", onPointerDown);
+    return () => { if (motionTimer) window.clearTimeout(motionTimer); list.removeEventListener("pointerdown", onPointerDown); };
+  }, [player.queue, player.shuffle, run]);
   useEffect(() => { localStorage.setItem("michoplay-library-roots", JSON.stringify(roots)); }, [roots]);
   useEffect(() => {
     if (!sortMenuOpen) return;
