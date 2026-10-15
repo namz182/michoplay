@@ -193,6 +193,8 @@ button:disabled { cursor: default; }
 .repeat-icon { font-size: 20px; line-height: 1; }
 .repeat-button small { position: absolute; right: 3px; bottom: 1px; padding: 0 1px; background: #09090b; color: inherit; font-size: 7px; font-weight: 800; }
 .play-button { width: 31px; height: 31px; padding-left: 2px; border-radius: 50%; background: #f5f3f6; color: #27242c; }
+.play-button.is-playing > svg { opacity: 0; }
+.eye-pause-tracker { position: fixed; z-index: 300; display: none; pointer-events: none; transform-origin: center; }.eye-pause-tracker.active { display: block; }.eye-pause-tracker svg { display: block; width: 100%; height: 100%; overflow: visible; }.eye-pause-shell { fill: #f4dce8; filter: drop-shadow(0 1px 1px rgba(44,37,51,.18)); }.eye-pause-eye { fill: #29252e; }
 .transport-button:disabled, .play-button:disabled { opacity: .62; cursor: default; }
 .seek-row { display: flex; align-items: center; gap: 9px; width: min(100%, 420px); color: #8d8791; font-size: 8px; font-variant-numeric: tabular-nums; }
 .seek-row input[type="range"] { flex: 1; min-width: 60px; accent-color: var(--accent-strong); }
