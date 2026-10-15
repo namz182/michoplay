@@ -16,7 +16,7 @@ export function EyePauseTracker({ active, fullMode }: { active: boolean; fullMod
         const dx = event.clientX - (rect.left + rect.width / 2);
         const dy = event.clientY - (rect.top + rect.height / 2);
         const distance = Math.hypot(dx, dy) || 1;
-        const strength = Math.min(.82, Math.tanh(distance / 100) * .9);
+        const strength = Math.min(1, Math.tanh(distance / 34) * 1.06);
         turn.tx = dx / distance * strength;
         turn.ty = dy / distance * strength;
       });
@@ -26,12 +26,12 @@ export function EyePauseTracker({ active, fullMode }: { active: boolean; fullMod
       const dt = previous ? Math.min(2.5, (now - previous) / 16.67) : 1;
       previous = now;
       turns.forEach((turn) => {
-        turn.vx += ((turn.tx - turn.x) * .16 - turn.vx * .28) * dt;
-        turn.vy += ((turn.ty - turn.y) * .16 - turn.vy * .28) * dt;
+        turn.vx += ((turn.tx - turn.x) * .32 - turn.vx * .58) * dt;
+        turn.vy += ((turn.ty - turn.y) * .32 - turn.vy * .58) * dt;
         turn.x += turn.vx * dt;
         turn.y += turn.vy * dt;
-        turn.button.style.setProperty("--eye-look-x", `${clamp(turn.x, -.85, .85) * 3.2}px`);
-        turn.button.style.setProperty("--eye-look-y", `${clamp(turn.y, -.85, .85) * 2.6}px`);
+        turn.button.style.setProperty("--eye-look-x", `${clamp(turn.x, -1, 1) * 5.8}px`);
+        turn.button.style.setProperty("--eye-look-y", `${clamp(turn.y, -1, 1) * 4.4}px`);
         turn.button.style.setProperty("--eye-squint", `${.9 + Math.abs(turn.x) * .1}`);
       });
       frame = requestAnimationFrame(draw);

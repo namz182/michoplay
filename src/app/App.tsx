@@ -480,24 +480,27 @@ export default function App() {
       list.classList.remove("queue-magnetic-settle", "queue-shuffling");
       void list.offsetWidth;
       list.classList.add(motion === "shuffle" ? "queue-shuffling" : "queue-magnetic-settle");
-      if (motion === "shuffle") {
+      if (motion === "shuffle" || motion === "drop") {
         const rowCount = rows().length;
         const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         rows().forEach((row, index) => {
           const oldRect = previousQueueRects.current.get(player.queue[index]);
           const newRect = row.getBoundingClientRect();
           const offsetX = oldRect ? oldRect.left - newRect.left : 0;
-          const offsetY = oldRect ? oldRect.top - newRect.top : -22;
-          const delay = reduceMotion ? 0 : Math.min(520, (rowCount - index - 1) * 64);
-          row.animate([
-            { transform: `translate3d(${offsetX + 8}px, ${offsetY - 30}px, 0) rotate(-5.8deg) scale(1.1)`, opacity: .42 },
-            { offset: .46, transform: "translate3d(6px, 8px, 0) rotate(1.8deg) scale(.985)", opacity: 1 },
+          const offsetY = oldRect ? oldRect.top - newRect.top : -28;
+          const delay = reduceMotion ? 0 : motion === "shuffle" ? Math.min(520, (rowCount - index - 1) * 64) : Math.min(190, index * 22);
+          const lift = motion === "shuffle" ? 32 : 22;
+          const rotate = motion === "shuffle" ? -5.8 : -3.6;
+          const animation = row.animate([
+            { transform: `translate3d(${offsetX + 8}px, ${offsetY - lift}px, 0) rotate(${rotate}deg) scale(1.1)`, backgroundColor: "#494151", boxShadow: "0 22px 38px rgba(0,0,0,.5), 0 0 0 1px rgba(239,232,255,.42)", opacity: .48 },
+            { offset: .46, transform: "translate3d(6px, 8px, 0) rotate(1.8deg) scale(.985)", backgroundColor: "#36313d", boxShadow: "0 7px 15px rgba(0,0,0,.24)", opacity: 1 },
             { offset: .76, transform: "translate3d(-2px, -5px, 0) rotate(-.5deg) scale(1.012)" },
-            { transform: "translate3d(0, 0, 0) rotate(0) scale(1)" },
+            { transform: "translate3d(0, 0, 0) rotate(0) scale(1)", backgroundColor: "rgba(0,0,0,0)", boxShadow: "none" },
           ], { duration: reduceMotion ? 120 : 980, delay, easing: "cubic-bezier(.16,1,.3,1)", fill: "both" });
+          animation.onfinish = () => animation.cancel();
         });
       }
-      motionTimer = window.setTimeout(() => list.classList.remove("queue-magnetic-settle", "queue-shuffling"), motion === "shuffle" ? 1600 : 580);
+      motionTimer = window.setTimeout(() => list.classList.remove("queue-magnetic-settle", "queue-shuffling"), motion === "shuffle" ? 1600 : 1200);
     }
     rectTimer = window.requestAnimationFrame(() => {
       const next = new Map<number, DOMRect>();
@@ -567,7 +570,9 @@ export default function App() {
       document.addEventListener("pointercancel", finish);
     };
     list.addEventListener("pointerdown", onPointerDown);
-    return () => { if (motionTimer) window.clearTimeout(motionTimer); if (rectTimer) window.cancelAnimationFrame(rectTimer); list.removeEventListener("pointerdown", onPointerDown); };
+    const preventNativeDrag = (event: DragEvent) => event.preventDefault();
+    list.addEventListener("dragstart", preventNativeDrag);
+    return () => { if (motionTimer) window.clearTimeout(motionTimer); if (rectTimer) window.cancelAnimationFrame(rectTimer); list.removeEventListener("pointerdown", onPointerDown); list.removeEventListener("dragstart", preventNativeDrag); };
   }, [player.queue, player.shuffle, run]);
   useEffect(() => { localStorage.setItem("michoplay-library-roots", JSON.stringify(roots)); }, [roots]);
   useEffect(() => {
