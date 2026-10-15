@@ -131,7 +131,9 @@ export default function App() {
   const [seekPreviewMs, setSeekPreviewMs] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [globalYoutubeSearchEnabled, setGlobalYoutubeSearchEnabled] = useState(() => stored("global-youtube-search-enabled", true));
+  // Always start desktop search with YouTube enabled. Older local storage could
+  // retain a disabled value even though the feature is part of the app.
+  const [globalYoutubeSearchEnabled, setGlobalYoutubeSearchEnabled] = useState(true);
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
   const [globalYoutubeResults, setGlobalYoutubeResults] = useState<YoutubeSearchResult[]>([]);
   const [globalYoutubeSearching, setGlobalYoutubeSearching] = useState(false);
@@ -990,7 +992,7 @@ export default function App() {
   </> : recentSearchResults.length ? <section className="global-search-group"><div className="global-search-heading"><h2>Recent searches</h2><button onClick={() => { setRecentSearches([]); localStorage.removeItem("michoplay-recent-searches"); }}>Clear</button></div>{recentSearchResults.map(({ query, result }) => result ? <GlobalSearchResultButton key={query} result={result} onClick={() => { setSearch(query); setSearchOpen(true); }} showPlayHover={false}/> : <button className="global-search-result recent-query" key={query} role="option" onClick={() => { setSearch(query); setSearchOpen(true); }}><span className="search-result-symbol"><Search size={17}/></span><span className="search-result-copy"><strong>{query}</strong><small>Recent search</small></span></button>)}</section> : <div className="global-search-empty"><strong>Search your library</strong><span>Find songs, artists, albums, folders, and playlists.</span></div>;
 
   return <main className={`app-frame ${compact ? "compact" : ""} ${isAndroid ? "android-app" : ""}`} style={{ "--sidebar-width": `${sidebarWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}>
-    {!isAndroid && <EyePauseTracker active={player.isPlaying}/>}
+    {!isAndroid && <EyePauseTracker active={player.isPlaying} fullMode={fullMode}/>}
     <svg className="mobile-svg-defs" aria-hidden="true" focusable="false"><defs><linearGradient id="michoplay-brand-gradient" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#f5c6be"/><stop offset="64%" stopColor="#cbc4de"/><stop offset="100%" stopColor="#d8eee4"/></linearGradient></defs></svg>
     <input ref={importInput} className="audio-import-input" type="file" accept="audio/*,.mp3,.flac,.wav,.ogg,.opus,.m4a,.aac,.aiff,.aif" multiple aria-label="Choose audio files" onChange={(event) => { const files = [...(event.currentTarget.files ?? [])]; event.currentTarget.value = ""; void importAudioFiles(files); }}/>
     <aside className="sidebar" aria-label="Main navigation">

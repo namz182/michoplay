@@ -236,7 +236,10 @@ button:disabled { cursor: default; }
 .full-mode-control.active { color: var(--accent-strong); }
 .shuffle-control, .repeat-control { position: relative; }
 .full-mode-control small { position: absolute; right: 1px; bottom: 2px; font-size: 8px; font-weight: 800; }
-.full-mode-play { display: grid; width: 46px; height: 46px; place-items: center; border: 0; border-radius: 50%; background: #fff; color: #202020; cursor: pointer; }
+.full-mode-play { position: relative; isolation: isolate; display: grid; width: 46px; height: 46px; place-items: center; border: 0; border-radius: 50%; background: #fff; color: #202020; cursor: pointer; }
+.full-mode-play.eye-pause-ready > svg { opacity: 0; }
+.full-mode-play.eye-pause-ready::before { position: absolute; z-index: 1; inset: 4px; -webkit-clip-path: polygon(50% 0, 89% 22%, 89% 78%, 50% 100%, 11% 78%, 11% 22%); clip-path: polygon(50% 0, 89% 22%, 89% 78%, 50% 100%, 11% 78%, 11% 22%); background: #f6e2ed; box-shadow: 0 2px 4px rgba(44,37,51,.26); content: ""; }
+.full-mode-play.eye-pause-ready::after { position: absolute; z-index: 2; top: 14px; left: 11px; width: 6px; height: 18px; border-radius: 7px; background: #29252e; box-shadow: 17px 0 #29252e; content: ""; transform: translate3d(calc(var(--eye-look-x, 0) * 1.45), calc(var(--eye-look-y, 0) * 1.45), 0) skewX(-16deg) scaleY(var(--eye-squint, 1)); transform-origin: center; }
 .full-mode-play:hover { transform: scale(1.04); }
 .full-mode-seek { display: grid; grid-template-columns: 34px minmax(0,1fr) 34px; align-items: center; gap: 10px; color: rgba(255,255,255,.73); font-size: 9px; font-variant-numeric: tabular-nums; }
 .full-mode-seek span:last-child { text-align: right; }
