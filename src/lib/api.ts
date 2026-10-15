@@ -10,7 +10,7 @@ export type PlayerSnapshot = {
   volume: number; shuffle: boolean; repeatMode: "off" | "all" | "one";
   queue: number[]; priorityQueue: number[]; autoplay: boolean;
   sleepTimerRemainingMs: number | null; sleepTimerAtTrackEnd: boolean;
-  equalizerBands: number[]; equalizerEnabled: boolean;
+  equalizerBands: number[]; equalizerEnabled: boolean; visualizerBands: number[];
 };
 export type YoutubeSearchResult = { id: string; title: string; url: string; thumbnail: string | null; durationSeconds: number | null; isPlaylist: boolean };
 export type YoutubeDownload = { id: string; title: string; url: string; thumbnail: string | null; isPlaylist: boolean; status: "queued" | "downloading" | "paused" | "completed" | "failed" | "cancelled"; percent: number | null; downloadedBytes: number | null; totalBytes: number | null; message: string };

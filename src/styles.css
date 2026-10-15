@@ -247,6 +247,14 @@ button:disabled { cursor: default; }
 .full-mode-volume { display: flex; align-items: center; justify-content: center; gap: 8px; color: rgba(255,255,255,.7); }
 .full-mode-volume input { width: 110px; accent-color: var(--accent-strong); cursor: pointer; }
 .full-mode-top-actions { display: flex; align-items: center; gap: 9px; }
+.full-mode-visualizer-toggle { min-height: 32px; padding: 0 10px; border: 1px solid rgba(255,255,255,.12); border-radius: 5px; background: rgba(0,0,0,.2); color: #e7e7e7; font-size: 10px; font-weight: 700; cursor: pointer; }
+.full-mode-visualizer-toggle:hover, .full-mode-visualizer-toggle.active { border-color: rgba(203,196,222,.55); background: rgba(203,196,222,.16); color: #fff; }
+.full-mode-main.visualizer-active { grid-template-rows: minmax(0,1fr) auto; align-content: stretch; gap: 14px; }
+.particle-visualizer { position: relative; display: block; width: min(100%, 980px); height: 100%; min-height: 0; overflow: hidden; align-self: stretch; justify-self: center; padding: 0; border: 1px solid rgba(255,255,255,.06); border-radius: 10px; background: rgba(7,7,10,.46); color: #d8d1e8; cursor: pointer; }
+.particle-visualizer canvas { display: block; width: 100%; height: 100%; }
+.particle-visualizer > span { position: absolute; right: 13px; bottom: 11px; color: rgba(231,224,248,.86); font-size: 10px; font-weight: 700; letter-spacing: .01em; opacity: .82; }
+.particle-visualizer:hover > span, .particle-visualizer:focus-visible > span { opacity: 1; }
+.particle-visualizer:focus-visible { outline: 2px solid var(--lavender); outline-offset: 3px; }
 .sleep-timer-control { position: relative; z-index: 2; display: inline-flex; flex: 0 0 auto; }
 .sleep-timer-trigger { display: inline-flex; min-height: 28px; align-items: center; gap: 7px; padding: 0 4px; border: 0; border-radius: 0; background: transparent; color: rgba(255,255,255,.76); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
 .sleep-timer-trigger:hover, .sleep-timer-trigger[aria-expanded="true"] { border-color: transparent; background: transparent; color: #fff; }
@@ -282,7 +290,7 @@ button:disabled { cursor: default; }
 .full-mode-back { display: flex; width: 100%; min-height: 32px; align-items: center; gap: 5px; margin: 0 0 4px; padding: 0 2px; border: 0; background: transparent; color: #c7c1cc; text-align: left; font-size: 11px; font-weight: 650; cursor: pointer; }
 .full-mode-back:hover { color: #fff; }
 .full-mode-playlist-chevron { flex: 0 0 auto; color: #827c87; }
-@media (max-width: 760px) { .full-mode-layout { grid-template-columns: minmax(0,1fr); } .full-mode-side { display: none; } .full-mode-main { padding-inline: 12px; } .full-mode-art-wrap { width: min(55vh, 82vw); } }
+@media (max-width: 760px) { .full-mode-layout { grid-template-columns: minmax(0,1fr); } .full-mode-side { display: none; } .full-mode-main { padding-inline: 12px; } .full-mode-art-wrap { width: min(55vh, 82vw); } .full-mode-visualizer-toggle { padding-inline: 7px; } .particle-visualizer { border-radius: 7px; } }
 @media (max-height: 600px) { .full-mode-art-wrap { width: min(48vh, min(42vw, 460px)); } .full-mode-main { gap: 7px; padding-top: 4px; padding-bottom: 8px; } .full-mode-controls { gap: 3px; } }
 
 /* Desktop shell and library views */

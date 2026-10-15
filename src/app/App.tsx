@@ -16,6 +16,7 @@ import { api } from "../lib/api";
 import type { PlayerSnapshot, Track, YoutubeDownload, YoutubeSearchResult } from "../lib/api";
 import { Cover, useArtwork } from "./Artwork";
 import { EyePauseTracker } from "./EyePauseTracker";
+import { ParticleVisualizer } from "./ParticleVisualizer";
 import packageInfo from "../../package.json";
 
 type Section = "Home" | "Songs" | "Albums" | "Artists" | "Playlists" | "Favorites" | "Recently Played" | "Settings";
@@ -45,7 +46,7 @@ const navigation: { label: Section; icon: typeof Home }[] = [
   { label: "Home", icon: Home }, { label: "Songs", icon: Music2 },
   { label: "Playlists", icon: ListMusic }, { label: "Favorites", icon: Heart },
 ];
-const initialPlayer: PlayerSnapshot = { currentTrackId: null, isPlaying: false, positionMs: 0, durationMs: 0, volume: 0.75, shuffle: false, repeatMode: "off", queue: [], priorityQueue: [], autoplay: true, sleepTimerRemainingMs: null, sleepTimerAtTrackEnd: false, equalizerBands: Array(6).fill(0), equalizerEnabled: true };
+const initialPlayer: PlayerSnapshot = { currentTrackId: null, isPlaying: false, positionMs: 0, durationMs: 0, volume: 0.75, shuffle: false, repeatMode: "off", queue: [], priorityQueue: [], autoplay: true, sleepTimerRemainingMs: null, sleepTimerAtTrackEnd: false, equalizerBands: Array(6).fill(0), equalizerEnabled: true, visualizerBands: Array(32).fill(0) };
 const equalizerFrequencies = ["60Hz", "150Hz", "400Hz", "1KHz", "2.4KHz", "15KHz"];
 function stored<T>(key: string, fallback: T): T {
   try { const value = localStorage.getItem(`michoplay-${key}`); return value ? JSON.parse(value) as T : fallback; } catch { return fallback; }
@@ -110,6 +111,7 @@ export default function App() {
   const [player, setPlayer] = useState<PlayerSnapshot>(initialPlayer);
   const lastAudibleVolume = useRef(Math.max(0.01, stored("volume", 0.75)));
   const [fullMode, setFullMode] = useState(false);
+  const [fullVisualizer, setFullVisualizer] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [appVersion, setAppVersion] = useState(packageInfo.version);
   const [fullPanelTab, setFullPanelTab] = useState<"queue" | "browse">("queue");
@@ -439,9 +441,9 @@ export default function App() {
     if (!isTauri()) return;
     let active = true;
     const tick = () => { void api.state().then((state) => { if (active) setPlayer(state); }).catch(() => {}); };
-    tick(); const timer = window.setInterval(tick, 400);
+    tick(); const timer = window.setInterval(tick, fullMode && fullVisualizer ? 50 : 400);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [fullMode, fullVisualizer]);
   useEffect(() => {
     const list = document.querySelector<HTMLElement>(".queue-list");
     if (!list) return;
@@ -1031,11 +1033,11 @@ export default function App() {
         <footer className="player-bar" aria-label="Playback controls"><div className="now-playing-mini">{footerTrack && <Cover className="mini-cover" keys={[footerTrack.artworkKey]}/>}<div className="track-copy"><span className="track-title">{footerTrack?.title ?? "Nothing playing"}</span><span className="track-artist">{footerTrack?.artist ?? ""}</span></div>{footerTrack && <button className={`row-action visible ${favorites.includes(footerTrack.id) ? "selected" : ""}`} aria-label="Toggle favorite" onClick={() => toggleFavorite(footerTrack.id)}><Heart size={15} fill={favorites.includes(footerTrack.id) ? "currentColor" : "none"}/></button>}</div><div className="transport"><div className="transport-buttons"><button className={`transport-button shuffle-control ${player.shuffle ? "active" : ""}`} aria-label="Shuffle" disabled={!tracks.length} onClick={() => void run(api.shuffle)}><Shuffle size={15}/></button><button className="transport-button" aria-label="Previous track" disabled={!tracks.length} onClick={() => void run(api.previous)}><SkipBack size={17} fill="currentColor"/></button><button className={`play-button ${player.isPlaying ? "is-playing" : ""}`} aria-label={player.isPlaying ? "Pause" : "Play"} disabled={!tracks.length} onClick={() => void run(current ? api.toggle : footerTrack ? () => api.play(footerTrack.id) : api.toggle)}>{player.isPlaying ? <Pause size={16} fill="currentColor"/> : <Play size={15} fill="currentColor"/>}</button><button className="transport-button" aria-label="Next track" disabled={!tracks.length} onClick={() => void run(api.next)}><SkipForward size={17} fill="currentColor"/></button><button className={`transport-button repeat-button repeat-control ${player.repeatMode !== "off" ? "active" : ""}`} aria-label={`Repeat ${player.repeatMode}`} disabled={!tracks.length} onClick={() => void run(api.repeat)}>↻{player.repeatMode === "one" && <small>1</small>}</button></div><div className="seek-row"><span>{time(seekPreviewMs ?? player.positionMs)}</span><input type="range" min="0" max={Math.max(1, player.durationMs)} value={Math.min(seekPreviewMs ?? player.positionMs, player.durationMs)} style={{ "--range-value": `${Math.min(100, player.durationMs ? (seekPreviewMs ?? player.positionMs) / player.durationMs * 100 : 0)}%` } as CSSProperties} aria-label="Seek" disabled={!current} onChange={(event) => setSeekPreviewMs(Number(event.target.value))} onPointerUp={(event) => void commitSeek(Number(event.currentTarget.value))} onKeyUp={(event) => void commitSeek(Number(event.currentTarget.value))}/><span>{time(player.durationMs)}</span></div></div><div className="player-options"><SleepTimerControl player={player} onSet={(minutes, atTrackEnd) => void run(() => api.sleepTimer(minutes, atTrackEnd))} placement="bar"/><button className="icon-button" aria-label={showPanel ? "Hide now playing panel" : "Show now playing panel"} onClick={() => setShowPanel(!showPanel)}>{showPanel ? <PanelRightClose size={17}/> : <PanelRightOpen size={17}/>}</button><button className="volume-mute-button" aria-label={player.volume === 0 ? "Unmute" : "Mute"} title={player.volume === 0 ? "Unmute" : "Mute"} onClick={toggleMute}>{player.volume === 0 ? <VolumeX size={17}/> : <Volume2 size={17}/>}</button><input type="range" min="0" max="1" step="0.01" value={player.volume} style={{ "--range-value": `${player.volume * 100}%` } as CSSProperties} aria-label="Volume" onChange={(event) => setVolume(Number(event.target.value))}/><button className={`transport-button full-mode-trigger ${fullMode ? "active" : ""}`} aria-label={fullMode ? "Exit full mode" : "Open full mode"} title={fullMode ? "Exit full mode" : "Full mode"} onClick={toggleFullMode}>{fullMode ? <Minimize2 size={17}/> : <Maximize2 size={17}/>}</button></div></footer>
       {fullMode && <section className="full-player-mode" aria-label="Full mode player">
         <div className="full-mode-backdrop">{footerTrack && <Cover className="full-mode-blur" keys={[footerTrack.artworkKey]}/>}</div>
-        <header className="full-mode-top"><span><AudioLines size={18}/> MichoPlay</span><div className="full-mode-top-actions"><SleepTimerControl player={player} onSet={(minutes, atTrackEnd) => void run(() => api.sleepTimer(minutes, atTrackEnd))} placement="full-mode"/><button className="full-mode-exit" onClick={toggleFullMode}><Minimize2 size={17}/>Exit full mode</button></div></header>
+        <header className="full-mode-top"><span><AudioLines size={18}/> MichoPlay</span><div className="full-mode-top-actions"><SleepTimerControl player={player} onSet={(minutes, atTrackEnd) => void run(() => api.sleepTimer(minutes, atTrackEnd))} placement="full-mode"/><button className={`full-mode-visualizer-toggle ${fullVisualizer ? "active" : ""}`} aria-pressed={fullVisualizer} onClick={() => setFullVisualizer((visible) => !visible)}>{fullVisualizer ? "Album art" : "Visualizer"}</button><button className="full-mode-exit" onClick={toggleFullMode}><Minimize2 size={17}/>Exit full mode</button></div></header>
         <div className="full-mode-layout">
-          <div className="full-mode-main">
-            <div className="full-mode-art-wrap">{footerTrack ? <Cover className="full-mode-art" keys={[footerTrack.artworkKey]}/> : <div className="full-mode-art full-mode-art-empty"><Music2 size={60}/></div>}</div>
-            <div className="full-mode-song"><div><strong>{footerTrack?.title ?? "Nothing playing"}</strong><span>{footerTrack?.artist ?? "Choose a song from your library"}</span></div>{footerTrack && <button className={`full-mode-favorite ${favorites.includes(footerTrack.id) ? "active" : ""}`} aria-label={favorites.includes(footerTrack.id) ? "Remove from favorites" : "Add to favorites"} onClick={() => toggleFavorite(footerTrack.id)}><Heart size={22} fill={favorites.includes(footerTrack.id) ? "currentColor" : "none"}/></button>}</div>
+          <div className={`full-mode-main ${fullVisualizer ? "visualizer-active" : ""}`}>
+            {fullVisualizer ? <ParticleVisualizer bands={player.visualizerBands} playing={player.isPlaying}/> : <><div className="full-mode-art-wrap">{footerTrack ? <Cover className="full-mode-art" keys={[footerTrack.artworkKey]}/> : <div className="full-mode-art full-mode-art-empty"><Music2 size={60}/></div>}</div>
+            <div className="full-mode-song"><div><strong>{footerTrack?.title ?? "Nothing playing"}</strong><span>{footerTrack?.artist ?? "Choose a song from your library"}</span></div>{footerTrack && <button className={`full-mode-favorite ${favorites.includes(footerTrack.id) ? "active" : ""}`} aria-label={favorites.includes(footerTrack.id) ? "Remove from favorites" : "Add to favorites"} onClick={() => toggleFavorite(footerTrack.id)}><Heart size={22} fill={favorites.includes(footerTrack.id) ? "currentColor" : "none"}/></button>}</div></>}
             <div className="full-mode-controls"><div className="full-mode-transport">
               <button className={`full-mode-control ${player.shuffle ? "active" : ""}`} aria-label="Shuffle" onClick={() => void run(api.shuffle)}><Shuffle size={19}/></button>
               <button className="full-mode-control" aria-label="Previous track" onClick={() => void run(api.previous)}><SkipBack size={22} fill="currentColor"/></button>

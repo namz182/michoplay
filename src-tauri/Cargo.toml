@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 rodio = { version = "0.21.1", features = ["symphonia-all"] }
+rustfft = "6.4"
 lofty = "0.25.4"
 walkdir = "2.5"
 serde = { version = "1", features = ["derive"] }

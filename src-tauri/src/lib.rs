@@ -8,6 +8,7 @@ use rodio::{
     source::SeekError, ChannelCount, Decoder, OutputStream, OutputStreamBuilder, SampleRate, Sink,
     Source,
 };
+use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use souvlaki::{MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
@@ -30,6 +31,8 @@ use tauri::{AppHandle, Manager, State};
 use walkdir::WalkDir;
 
 const EQ_FREQUENCIES: [f32; 6] = [60.0, 150.0, 400.0, 1_000.0, 2_400.0, 15_000.0];
+const VISUALIZER_BANDS: usize = 32;
+const VISUALIZER_FFT_SIZE: usize = 1024;
 
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[cfg(windows)]
@@ -188,6 +191,99 @@ impl<S: Source> Source for EqualizerSource<S> {
     }
 }
 
+/// Samples the post-equalizer audio stream, so the UI reacts to the audio that
+/// is actually being played rather than a timer or an artificial animation.
+struct SpectrumSource<S: Source> {
+    input: S,
+    bands: Arc<[AtomicU32; VISUALIZER_BANDS]>,
+    channels: usize,
+    channel: usize,
+    mono_sum: f32,
+    samples: Vec<f32>,
+    spectrum: Vec<Complex<f32>>,
+    fft: Arc<dyn Fft<f32>>,
+    sample_rate: SampleRate,
+}
+
+impl<S: Source> SpectrumSource<S> {
+    fn new(input: S, bands: Arc<[AtomicU32; VISUALIZER_BANDS]>) -> Self {
+        let sample_rate = input.sample_rate();
+        let mut planner = FftPlanner::<f32>::new();
+        Self {
+            channels: usize::from(input.channels()).max(1),
+            input,
+            bands,
+            channel: 0,
+            mono_sum: 0.0,
+            samples: Vec::with_capacity(VISUALIZER_FFT_SIZE),
+            spectrum: vec![Complex::new(0.0, 0.0); VISUALIZER_FFT_SIZE],
+            fft: planner.plan_fft_forward(VISUALIZER_FFT_SIZE),
+            sample_rate,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.channel = 0;
+        self.mono_sum = 0.0;
+        self.samples.clear();
+        self.bands.iter().for_each(|band| band.store(0.0_f32.to_bits(), Ordering::Relaxed));
+    }
+
+    fn analyze(&mut self) {
+        if self.samples.len() != VISUALIZER_FFT_SIZE {
+            return;
+        }
+        for (index, value) in self.samples.iter().enumerate() {
+            let window = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * index as f32 / (VISUALIZER_FFT_SIZE - 1) as f32).cos();
+            self.spectrum[index] = Complex::new(value * window, 0.0);
+        }
+        self.fft.process(&mut self.spectrum);
+        let nyquist = self.sample_rate as f32 * 0.45;
+        for band in 0..VISUALIZER_BANDS {
+            let lower = 32.0 * (nyquist / 32.0).powf(band as f32 / VISUALIZER_BANDS as f32);
+            let upper = 32.0 * (nyquist / 32.0).powf((band + 1) as f32 / VISUALIZER_BANDS as f32);
+            let start = ((lower * VISUALIZER_FFT_SIZE as f32 / self.sample_rate as f32).floor() as usize).clamp(1, VISUALIZER_FFT_SIZE / 2 - 1);
+            let end = ((upper * VISUALIZER_FFT_SIZE as f32 / self.sample_rate as f32).ceil() as usize).clamp(start + 1, VISUALIZER_FFT_SIZE / 2);
+            let power = self.spectrum[start..end].iter().map(|bin| bin.norm_sqr()).sum::<f32>() / (end - start) as f32;
+            let value = (power.sqrt() * 5.8 / VISUALIZER_FFT_SIZE as f32).sqrt().clamp(0.0, 1.0);
+            let previous = f32::from_bits(self.bands[band].load(Ordering::Relaxed));
+            let smoothed = if value > previous { previous * 0.28 + value * 0.72 } else { previous * 0.84 + value * 0.16 };
+            self.bands[band].store(smoothed.to_bits(), Ordering::Relaxed);
+        }
+        self.samples.clear();
+    }
+}
+
+impl<S: Source> Iterator for SpectrumSource<S> {
+    type Item = f32;
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.input.next()?;
+        self.mono_sum += sample;
+        self.channel += 1;
+        if self.channel == self.channels {
+            self.samples.push(self.mono_sum / self.channels as f32);
+            self.mono_sum = 0.0;
+            self.channel = 0;
+            if self.samples.len() == VISUALIZER_FFT_SIZE {
+                self.analyze();
+            }
+        }
+        Some(sample)
+    }
+}
+
+impl<S: Source> Source for SpectrumSource<S> {
+    fn current_span_len(&self) -> Option<usize> { self.input.current_span_len() }
+    fn channels(&self) -> ChannelCount { self.input.channels() }
+    fn sample_rate(&self) -> SampleRate { self.input.sample_rate() }
+    fn total_duration(&self) -> Option<Duration> { self.input.total_duration() }
+    fn try_seek(&mut self, position: Duration) -> Result<(), SeekError> {
+        self.input.try_seek(position)?;
+        self.reset();
+        Ok(())
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Track {
@@ -246,6 +342,7 @@ struct PlayerSnapshot {
     sleep_timer_at_track_end: bool,
     equalizer_bands: [f32; 6],
     equalizer_enabled: bool,
+    visualizer_bands: [f32; VISUALIZER_BANDS],
 }
 
 #[derive(Default)]
@@ -267,6 +364,7 @@ struct PlayerCore {
     sleep_timer_at_track_end: bool,
     equalizer_bands: Arc<[AtomicU32; 6]>,
     equalizer_enabled: Arc<AtomicBool>,
+    visualizer_bands: Arc<[AtomicU32; VISUALIZER_BANDS]>,
 }
 
 struct AppState(Mutex<PlayerCore>);
@@ -918,10 +1016,10 @@ impl PlayerCore {
         }
         let sink = self.sink.as_ref().expect("sink initialized");
         sink.clear();
-        sink.append(EqualizerSource::new(
-            source,
-            self.equalizer_bands.clone(),
-            self.equalizer_enabled.clone(),
+        self.visualizer_bands.iter().for_each(|band| band.store(0.0_f32.to_bits(), Ordering::Relaxed));
+        sink.append(SpectrumSource::new(
+            EqualizerSource::new(source, self.equalizer_bands.clone(), self.equalizer_enabled.clone()),
+            self.visualizer_bands.clone(),
         ));
         sink.play();
         self.current_queue_index = Some(queue_index);
@@ -1020,6 +1118,7 @@ impl PlayerCore {
                 f32::from_bits(self.equalizer_bands[index].load(Ordering::Relaxed))
             }),
             equalizer_enabled: self.equalizer_enabled.load(Ordering::Relaxed),
+            visualizer_bands: std::array::from_fn(|index| f32::from_bits(self.visualizer_bands[index].load(Ordering::Relaxed))),
         }
     }
 }
