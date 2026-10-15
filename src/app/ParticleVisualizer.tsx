@@ -88,7 +88,7 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
       const mids = spectrum.slice(6, 18).reduce((sum, value) => sum + value, 0) / 12;
       const highs = spectrum.slice(18).reduce((sum, value) => sum + value, 0) / 14;
       const energy = playingRef.current ? Math.min(1, low * .48 + mids * .36 + highs * .16) : 0;
-      const scale = Math.min(width, height) * (.385 + energy * .018);
+      const scale = Math.min(width, height) * (.372 + energy * .016);
       const cx = width / 2;
       const cy = height / 2;
       context.clearRect(0, 0, width, height);
@@ -102,7 +102,7 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
         const normalX = particle.homeX / radius;
         const normalY = particle.homeY / radius;
         const tangentWave = Math.sin(particle.band * .86 + edge * 13 - phase) * band * edge * .016;
-        const radialPulse = band * (.075 + (particle.band % 5) * .006) * edgeResponse + energy * .026 * edgeResponse;
+        const radialPulse = band * (.12 + (particle.band % 5) * .008) * edgeResponse + energy * .038 * edgeResponse;
         const targetX = particle.homeX * (1 + radialPulse) - normalY * tangentWave;
         const targetY = particle.homeY * (1 + radialPulse) + normalX * tangentWave;
         let pushX = 0;
@@ -119,8 +119,8 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
         particle.vy = (particle.vy + (targetY - particle.y) * (.06 + edge * .06) + pushY) * .76;
         particle.x += particle.vx;
         particle.y += particle.vy;
-        const dot = .74 + band * .92 * edgeResponse + energy * .32;
-        context.globalAlpha = .5 + band * .35 + edge * .1;
+        const dot = .76 + band * 1.22 * edgeResponse + energy * .42;
+        context.globalAlpha = .5 + band * .42 + edge * .08;
         context.fillRect(cx + particle.x * scale - dot / 2, cy + particle.y * scale - dot / 2, dot, dot);
       }
       context.globalAlpha = 1;

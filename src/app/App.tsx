@@ -189,7 +189,6 @@ export default function App() {
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const completedYoutubeDownloads = useRef(new Set<string>());
   const queueMotion = useRef<"drop" | "shuffle" | null>(null);
-  const previousQueueSignature = useRef("");
   const previousQueueRects = useRef(new Map<number, DOMRect>());
   const isAndroid = useMemo(() => /android/i.test(navigator.userAgent), []);
   const selectedPlaylist = page.detail?.kind === "playlist" ? playlists.find((item) => item.id === page.detail?.key) : undefined;
@@ -463,10 +462,7 @@ export default function App() {
   useEffect(() => {
     const list = document.querySelector<HTMLElement>(".queue-list");
     if (!list) return;
-    const signature = player.queue.join(",");
-    const changed = Boolean(previousQueueSignature.current) && previousQueueSignature.current !== signature;
-    const motion = queueMotion.current ?? (changed && player.shuffle ? "shuffle" : null);
-    previousQueueSignature.current = signature;
+    const motion = queueMotion.current;
     queueMotion.current = null;
     const rows = () => Array.from(list.querySelectorAll<HTMLElement>(".queue-row"));
     rows().forEach((row, index) => {
@@ -525,7 +521,7 @@ export default function App() {
       const move = (pointer: globalThis.PointerEvent) => {
         const dx = pointer.clientX - startX;
         const dy = pointer.clientY - startY;
-        if (!moved && Math.abs(dx) + Math.abs(dy) > 5) {
+        if (!moved && Math.abs(dx) + Math.abs(dy) > 3) {
           moved = true;
           pointer.preventDefault();
           row.setPointerCapture?.(pointer.pointerId);
