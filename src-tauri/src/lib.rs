@@ -226,7 +226,9 @@ impl<S: Source> SpectrumSource<S> {
         self.channel = 0;
         self.mono_sum = 0.0;
         self.samples.clear();
-        self.bands.iter().for_each(|band| band.store(0.0_f32.to_bits(), Ordering::Relaxed));
+        self.bands
+            .iter()
+            .for_each(|band| band.store(0.0_f32.to_bits(), Ordering::Relaxed));
     }
 
     fn analyze(&mut self) {
@@ -234,7 +236,11 @@ impl<S: Source> SpectrumSource<S> {
             return;
         }
         for (index, value) in self.samples.iter().enumerate() {
-            let window = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * index as f32 / (VISUALIZER_FFT_SIZE - 1) as f32).cos();
+            let window = 0.5
+                - 0.5
+                    * (2.0 * std::f32::consts::PI * index as f32
+                        / (VISUALIZER_FFT_SIZE - 1) as f32)
+                        .cos();
             self.spectrum[index] = Complex::new(value * window, 0.0);
         }
         self.fft.process(&mut self.spectrum);
@@ -242,12 +248,30 @@ impl<S: Source> SpectrumSource<S> {
         for band in 0..VISUALIZER_BANDS {
             let lower = 32.0 * (nyquist / 32.0).powf(band as f32 / VISUALIZER_BANDS as f32);
             let upper = 32.0 * (nyquist / 32.0).powf((band + 1) as f32 / VISUALIZER_BANDS as f32);
-            let start = ((lower * VISUALIZER_FFT_SIZE as f32 / self.sample_rate as f32).floor() as usize).clamp(1, VISUALIZER_FFT_SIZE / 2 - 1);
-            let end = ((upper * VISUALIZER_FFT_SIZE as f32 / self.sample_rate as f32).ceil() as usize).clamp(start + 1, VISUALIZER_FFT_SIZE / 2);
-            let power = self.spectrum[start..end].iter().map(|bin| bin.norm_sqr()).sum::<f32>() / (end - start) as f32;
-            let value = (power.sqrt() * 5.8 / VISUALIZER_FFT_SIZE as f32).sqrt().clamp(0.0, 1.0);
+            let start = ((lower * VISUALIZER_FFT_SIZE as f32 / self.sample_rate as f32).floor()
+                as usize)
+                .clamp(1, VISUALIZER_FFT_SIZE / 2 - 1);
+            let end = ((upper * VISUALIZER_FFT_SIZE as f32 / self.sample_rate as f32).ceil()
+                as usize)
+                .clamp(start + 1, VISUALIZER_FFT_SIZE / 2);
+            let power = self.spectrum[start..end]
+                .iter()
+                .map(|bin| bin.norm_sqr())
+                .sum::<f32>()
+                / (end - start) as f32;
+            // Convert the real FFT magnitude to a compact dB range.  This
+            // preserves frequency differences while allowing quiet details
+            // and sharp transients to remain visible in the UI.
+            let magnitude = (power.sqrt() / VISUALIZER_FFT_SIZE as f32).max(0.000_001);
+            let value = ((20.0 * magnitude.log10() + 72.0) / 72.0)
+                .clamp(0.0, 1.0)
+                .powf(0.72);
             let previous = f32::from_bits(self.bands[band].load(Ordering::Relaxed));
-            let smoothed = if value > previous { previous * 0.28 + value * 0.72 } else { previous * 0.84 + value * 0.16 };
+            let smoothed = if value > previous {
+                previous * 0.12 + value * 0.88
+            } else {
+                previous * 0.64 + value * 0.36
+            };
             self.bands[band].store(smoothed.to_bits(), Ordering::Relaxed);
         }
         self.samples.clear();
@@ -273,10 +297,18 @@ impl<S: Source> Iterator for SpectrumSource<S> {
 }
 
 impl<S: Source> Source for SpectrumSource<S> {
-    fn current_span_len(&self) -> Option<usize> { self.input.current_span_len() }
-    fn channels(&self) -> ChannelCount { self.input.channels() }
-    fn sample_rate(&self) -> SampleRate { self.input.sample_rate() }
-    fn total_duration(&self) -> Option<Duration> { self.input.total_duration() }
+    fn current_span_len(&self) -> Option<usize> {
+        self.input.current_span_len()
+    }
+    fn channels(&self) -> ChannelCount {
+        self.input.channels()
+    }
+    fn sample_rate(&self) -> SampleRate {
+        self.input.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.input.total_duration()
+    }
     fn try_seek(&mut self, position: Duration) -> Result<(), SeekError> {
         self.input.try_seek(position)?;
         self.reset();
@@ -864,25 +896,58 @@ impl PlayerCore {
     }
 
     fn queue_move(&mut self, from_index: usize, to_index: usize) -> Result<(), String> {
-        let offset = self.current_queue_index.map(|index| index + 1).unwrap_or(0);
-        let remaining = self.queue.len().saturating_sub(offset);
-        if from_index >= remaining || to_index >= remaining {
+        let mut visible = self.visible_queue();
+        if from_index >= visible.len() || to_index >= visible.len() {
             return Err("That queue position is no longer available.".to_owned());
         }
-        let id = self.queue.remove(offset + from_index);
-        self.queue.insert(offset + to_index, id);
-        self.priority_queue = self.queue.iter().skip(offset).copied().collect();
+        let id = visible.remove(from_index);
+        visible.insert(to_index, id);
+        self.apply_visible_queue(visible.clone());
+        self.priority_queue = visible;
         Ok(())
     }
 
     fn queue_remove(&mut self, index: usize) -> Result<(), String> {
-        let offset = self.current_queue_index.map(|index| index + 1).unwrap_or(0);
-        if index >= self.queue.len().saturating_sub(offset) {
+        let mut visible = self.visible_queue();
+        if index >= visible.len() {
             return Err("That queue position is no longer available.".to_owned());
         }
-        let id = self.queue.remove(offset + index);
+        let id = visible.remove(index);
+        self.apply_visible_queue(visible);
         self.priority_queue.retain(|queued| *queued != id);
         Ok(())
+    }
+
+    /// The UI shows every song after the current song, wrapping at the end of
+    /// the internal queue.  Keep mutations in that same order so a drag always
+    /// lands exactly where it was dropped, including entries after the wrap.
+    fn visible_queue(&self) -> Vec<u64> {
+        match self.current_queue_index {
+            Some(index) if index < self.queue.len() && self.queue.len() > 1 => self
+                .queue
+                .iter()
+                .cycle()
+                .skip(index + 1)
+                .take(self.queue.len() - 1)
+                .copied()
+                .collect(),
+            Some(_) => Vec::new(),
+            None => self.queue.clone(),
+        }
+    }
+
+    fn apply_visible_queue(&mut self, visible: Vec<u64>) {
+        if let Some(index) = self.current_queue_index {
+            if let Some(current) = self.queue.get(index).copied() {
+                self.queue = Vec::with_capacity(visible.len() + 1);
+                self.queue.push(current);
+                self.queue.extend(visible);
+                self.current_queue_index = Some(0);
+                return;
+            }
+        }
+        self.queue = visible;
+        self.current_queue_index = None;
     }
 
     fn replace_library(&mut self, roots: Vec<PathBuf>, tracks: Vec<LibraryTrack>) -> Vec<Track> {
@@ -919,17 +984,13 @@ impl PlayerCore {
     }
 
     fn shuffle_upcoming(&mut self) {
-        let start = self
-            .current_queue_index
-            .map(|index| index + 1)
-            .unwrap_or(0)
-            .min(self.queue.len());
-        if self.queue.len().saturating_sub(start) < 2 {
+        let mut visible = self.visible_queue();
+        if visible.len() < 2 {
             self.priority_queue.clear();
             return;
         }
 
-        let original = self.queue[start..].to_vec();
+        let original = visible.clone();
         let mut state = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -937,16 +998,17 @@ impl PlayerCore {
         if state == 0 {
             state = 0x9e37_79b9_7f4a_7c15;
         }
-        for index in (start + 1..self.queue.len()).rev() {
+        for index in (1..visible.len()).rev() {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            let swap_index = start + (state as usize % (index - start + 1));
-            self.queue.swap(index, swap_index);
+            let swap_index = state as usize % (index + 1);
+            visible.swap(index, swap_index);
         }
-        if self.queue[start..] == original[..] {
-            self.queue[start..].rotate_left(1);
+        if visible == original {
+            visible.rotate_left(1);
         }
+        self.apply_visible_queue(visible);
         self.priority_queue.clear();
     }
 
@@ -1016,9 +1078,15 @@ impl PlayerCore {
         }
         let sink = self.sink.as_ref().expect("sink initialized");
         sink.clear();
-        self.visualizer_bands.iter().for_each(|band| band.store(0.0_f32.to_bits(), Ordering::Relaxed));
+        self.visualizer_bands
+            .iter()
+            .for_each(|band| band.store(0.0_f32.to_bits(), Ordering::Relaxed));
         sink.append(SpectrumSource::new(
-            EqualizerSource::new(source, self.equalizer_bands.clone(), self.equalizer_enabled.clone()),
+            EqualizerSource::new(
+                source,
+                self.equalizer_bands.clone(),
+                self.equalizer_enabled.clone(),
+            ),
             self.visualizer_bands.clone(),
         ));
         sink.play();
@@ -1118,7 +1186,9 @@ impl PlayerCore {
                 f32::from_bits(self.equalizer_bands[index].load(Ordering::Relaxed))
             }),
             equalizer_enabled: self.equalizer_enabled.load(Ordering::Relaxed),
-            visualizer_bands: std::array::from_fn(|index| f32::from_bits(self.visualizer_bands[index].load(Ordering::Relaxed))),
+            visualizer_bands: std::array::from_fn(|index| {
+                f32::from_bits(self.visualizer_bands[index].load(Ordering::Relaxed))
+            }),
         }
     }
 }
@@ -1777,7 +1847,11 @@ fn start_youtube_download_workers(app: AppHandle) {
         .0
         .lock()
         .map(|mut manager| {
-            let queued = manager.tasks.iter().filter(|task| task.item.status == "queued").count();
+            let queued = manager
+                .tasks
+                .iter()
+                .filter(|task| task.item.status == "queued")
+                .count();
             let available = MAX_CONCURRENT_YOUTUBE_DOWNLOADS.saturating_sub(manager.active_workers);
             let count = queued.min(available);
             manager.active_workers += count;
@@ -2638,6 +2712,36 @@ mod tests {
         assert_eq!(core.queue[core.current_queue_index.unwrap()], 2);
         assert!(core.queue_move(10, 0).is_err());
         assert!(core.queue_add(999).is_err());
+    }
+
+    #[test]
+    fn queue_drag_uses_the_same_wrapped_order_shown_in_up_next() {
+        let mut core = library();
+        core.current_queue_index = Some(2);
+        assert_eq!(core.snapshot().queue, vec![4, 1, 2]);
+
+        core.queue_move(2, 0).unwrap();
+
+        assert_eq!(core.queue[core.current_queue_index.unwrap()], 3);
+        assert_eq!(core.snapshot().queue, vec![2, 4, 1]);
+    }
+
+    #[test]
+    fn shuffle_reorders_every_visible_up_next_song() {
+        let mut core = library();
+        core.current_queue_index = Some(2);
+        let original = core.snapshot().queue;
+
+        core.shuffle_upcoming();
+        let shuffled = core.snapshot().queue;
+        let mut sorted_original = original.clone();
+        let mut sorted_shuffled = shuffled.clone();
+        sorted_original.sort_unstable();
+        sorted_shuffled.sort_unstable();
+
+        assert_eq!(core.queue[core.current_queue_index.unwrap()], 3);
+        assert_eq!(sorted_shuffled, sorted_original);
+        assert_ne!(shuffled, original);
     }
 
     #[test]

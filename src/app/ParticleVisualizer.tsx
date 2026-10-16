@@ -58,7 +58,15 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
     let frame = 0;
     let phase = 0;
     const pointer = { x: 99, y: 99, active: false };
-    let particles = sample("flower").map((point, index): Dot => ({ x: point.x, y: point.y, vx: 0, vy: 0, homeX: point.x, homeY: point.y, band: Math.min(31, Math.floor(index / DOTS * 32)) }));
+    let particles = sample("flower").map((point, index): Dot => {
+      // Every live FFT band is repeated through both the radial and angular
+      // structure. Low notes therefore do not only animate one side of the
+      // shape; each dot still follows one real spectrum band.
+      const angleCell = Math.floor((Math.atan2(point.y, point.x) + Math.PI) / (2 * Math.PI) * 16);
+      const radialCell = Math.floor(Math.hypot(point.x, point.y) * 9);
+      const band = (angleCell * 11 + radialCell * 7 + index * 3) % 32;
+      return { x: point.x, y: point.y, vx: 0, vy: 0, homeX: point.x, homeY: point.y, band };
+    });
     const resize = () => {
       const bounds = element.getBoundingClientRect();
       width = Math.max(1, bounds.width);
