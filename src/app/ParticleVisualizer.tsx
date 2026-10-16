@@ -96,21 +96,26 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
       const mids = spectrum.slice(6, 18).reduce((sum, value) => sum + value, 0) / 12;
       const highs = spectrum.slice(18).reduce((sum, value) => sum + value, 0) / 14;
       const energy = playingRef.current ? Math.min(1, low * .48 + mids * .36 + highs * .16) : 0;
-      const scale = Math.min(width, height) * (.372 + energy * .016);
+      // Preserve the real bands but use the strongest live range as an
+      // impact envelope. A kick or snare therefore has a clear visual hit,
+      // rather than being diluted by the average of all 32 FFT bands.
+      const impact = playingRef.current ? Math.min(1, Math.max(low, mids, highs) * .72 + energy * .55) : 0;
+      const scale = Math.min(width, height) * (.334 + impact * .038);
       const cx = width / 2;
       const cy = height / 2;
       context.clearRect(0, 0, width, height);
       context.fillStyle = colorRef.current;
-      phase += .035 + energy * .05;
+      phase += .025 + impact * .105;
       for (const particle of particles) {
-        const band = playingRef.current ? Math.max(0, Math.min(1, spectrum[particle.band] ?? 0)) : 0;
+        const rawBand = playingRef.current ? Math.max(0, Math.min(1, spectrum[particle.band] ?? 0)) : 0;
+        const band = rawBand ** .62;
         const edge = Math.min(1, Math.hypot(particle.homeX, particle.homeY) * .9);
         const edgeResponse = .1 + edge * .9;
         const radius = Math.hypot(particle.homeX, particle.homeY) || 1;
         const normalX = particle.homeX / radius;
         const normalY = particle.homeY / radius;
-        const tangentWave = Math.sin(particle.band * .86 + edge * 13 - phase) * band * edge * .016;
-        const radialPulse = band * (.12 + (particle.band % 5) * .008) * edgeResponse + energy * .038 * edgeResponse;
+        const tangentWave = Math.sin(particle.band * .86 + edge * 13 - phase) * band * edge * .034;
+        const radialPulse = band * (.22 + (particle.band % 5) * .014) * edgeResponse + impact * .09 * edgeResponse;
         const targetX = particle.homeX * (1 + radialPulse) - normalY * tangentWave;
         const targetY = particle.homeY * (1 + radialPulse) + normalX * tangentWave;
         let pushX = 0;
@@ -123,12 +128,12 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
           pushX = dx / distance * force;
           pushY = dy / distance * force;
         }
-        particle.vx = (particle.vx + (targetX - particle.x) * (.06 + edge * .06) + pushX) * .76;
-        particle.vy = (particle.vy + (targetY - particle.y) * (.06 + edge * .06) + pushY) * .76;
+        particle.vx = (particle.vx + (targetX - particle.x) * (.1 + edge * .1) + pushX) * .72;
+        particle.vy = (particle.vy + (targetY - particle.y) * (.1 + edge * .1) + pushY) * .72;
         particle.x += particle.vx;
         particle.y += particle.vy;
-        const dot = .76 + band * 1.22 * edgeResponse + energy * .42;
-        context.globalAlpha = .5 + band * .42 + edge * .08;
+        const dot = .72 + band * 1.72 * edgeResponse + impact * .72;
+        context.globalAlpha = .46 + band * .5 + edge * .08;
         context.fillRect(cx + particle.x * scale - dot / 2, cy + particle.y * scale - dot / 2, dot, dot);
       }
       context.globalAlpha = 1;
