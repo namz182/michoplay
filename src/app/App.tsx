@@ -3730,7 +3730,9 @@ export default function App() {
   return (
     <main
       ref={appFrameRef}
-      className={`app-frame ${compact ? "compact" : ""} ${isAndroid ? "android-app" : "desktop-app"}`}
+      className={`app-frame ${compact ? "compact" : ""} ${
+        isAndroid ? "android-app" : "desktop-app"
+      } ${isAndroid && mobilePlayerOpen ? "mobile-player-open" : ""}`}
       style={
         {
           "--sidebar-width": `${sidebarWidth}px`,
@@ -6241,290 +6243,296 @@ export default function App() {
           </header>
           {footerTrack ? (
             <>
-              <div
-                className={`mobile-player-art-swipe ${mobilePlayerLyricsOpen ? "showing-lyrics" : ""} ${mobileTrackIsDragging ? "is-dragging" : ""} ${mobileTrackSwipeOffset < 0 ? "swiping-next" : mobileTrackSwipeOffset > 0 ? "swiping-previous" : ""}`}
-                style={
-                  {
-                    "--mobile-art-offset": `${mobileTrackSwipeOffset}px`,
-                    "--mobile-art-rotation": `${mobileTrackSwipeOffset * 0.012}deg`,
-                    "--mobile-art-opacity": `${Math.max(0.68, 1 - Math.abs(mobileTrackSwipeOffset) / 1000)}`,
-                  } as CSSProperties
-                }
-                onPointerDown={
-                  !mobilePlayerLyricsOpen
-                    ? (event) => {
-                        mobileTrackSwipeStartX.current = event.clientX;
-                        mobileTrackSwipeMoved.current = false;
-                        setMobileTrackIsDragging(true);
-                        event.currentTarget.setPointerCapture(event.pointerId);
-                      }
-                    : undefined
-                }
-                onPointerMove={
-                  !mobilePlayerLyricsOpen
-                    ? (event) => {
-                        if (mobileTrackSwipeStartX.current !== null)
-                          setMobileTrackSwipeOffset(
-                            Math.max(
-                              -220,
-                              Math.min(
-                                220,
-                                event.clientX - mobileTrackSwipeStartX.current,
-                              ),
-                            ),
-                          );
-                      }
-                    : undefined
-                }
-                onPointerUp={
-                  !mobilePlayerLyricsOpen
-                    ? (event) => {
-                        const start = mobileTrackSwipeStartX.current;
-                        mobileTrackSwipeStartX.current = null;
-                        setMobileTrackIsDragging(false);
-                        const delta = event.clientX - (start ?? event.clientX);
-                        const commitThreshold = Math.max(
-                          72,
-                          event.currentTarget.clientWidth * 0.22,
-                        );
-                        setMobileTrackSwipeOffset(0);
-                        if (start === null) return;
-                        if (delta <= -commitThreshold) {
-                          mobileTrackSwipeMoved.current = true;
-                          void run(api.next);
-                        } else if (delta >= commitThreshold) {
-                          mobileTrackSwipeMoved.current = true;
-                          void run(api.previous);
+              <div className="mobile-player-body">
+                <div className="mobile-player-art-column">
+                  <div
+                    className={`mobile-player-art-swipe ${mobilePlayerLyricsOpen ? "showing-lyrics" : ""} ${mobileTrackIsDragging ? "is-dragging" : ""} ${mobileTrackSwipeOffset < 0 ? "swiping-next" : mobileTrackSwipeOffset > 0 ? "swiping-previous" : ""}`}
+                    style={
+                      {
+                        "--mobile-art-offset": `${mobileTrackSwipeOffset}px`,
+                        "--mobile-art-rotation": `${mobileTrackSwipeOffset * 0.012}deg`,
+                        "--mobile-art-opacity": `${Math.max(0.68, 1 - Math.abs(mobileTrackSwipeOffset) / 1000)}`,
+                      } as CSSProperties
+                    }
+                    onPointerDown={
+                      !mobilePlayerLyricsOpen
+                        ? (event) => {
+                            mobileTrackSwipeStartX.current = event.clientX;
+                            mobileTrackSwipeMoved.current = false;
+                            setMobileTrackIsDragging(true);
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                          }
+                        : undefined
+                    }
+                    onPointerMove={
+                      !mobilePlayerLyricsOpen
+                        ? (event) => {
+                            if (mobileTrackSwipeStartX.current !== null)
+                              setMobileTrackSwipeOffset(
+                                Math.max(
+                                  -220,
+                                  Math.min(
+                                    220,
+                                    event.clientX - mobileTrackSwipeStartX.current,
+                                  ),
+                                ),
+                              );
+                          }
+                        : undefined
+                    }
+                    onPointerUp={
+                      !mobilePlayerLyricsOpen
+                        ? (event) => {
+                            const start = mobileTrackSwipeStartX.current;
+                            mobileTrackSwipeStartX.current = null;
+                            setMobileTrackIsDragging(false);
+                            const delta = event.clientX - (start ?? event.clientX);
+                            const commitThreshold = Math.max(
+                              72,
+                              event.currentTarget.clientWidth * 0.22,
+                            );
+                            setMobileTrackSwipeOffset(0);
+                            if (start === null) return;
+                            if (delta <= -commitThreshold) {
+                              mobileTrackSwipeMoved.current = true;
+                              void run(api.next);
+                            } else if (delta >= commitThreshold) {
+                              mobileTrackSwipeMoved.current = true;
+                              void run(api.previous);
+                            }
+                          }
+                        : undefined
+                    }
+                    onPointerCancel={() => {
+                      mobileTrackSwipeStartX.current = null;
+                      setMobileTrackIsDragging(false);
+                      setMobileTrackSwipeOffset(0);
+                    }}
+                  >
+                    {!mobilePlayerLyricsOpen && (
+                      <>
+                        {mobileSwipeNextTrack && (
+                          <div
+                            className="mobile-player-swipe-preview mobile-player-swipe-preview-next"
+                            aria-hidden="true"
+                          >
+                            <Cover
+                              className="mobile-player-cover"
+                              keys={[mobileSwipeNextTrack.artworkKey]}
+                            />
+                          </div>
+                        )}
+                        {mobileSwipePreviousTrack && (
+                          <div
+                            className="mobile-player-swipe-preview mobile-player-swipe-preview-previous"
+                            aria-hidden="true"
+                          >
+                            <Cover
+                              className="mobile-player-cover"
+                              keys={[mobileSwipePreviousTrack.artworkKey]}
+                            />
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {mobilePlayerLyricsOpen ? (
+                      <div className="mobile-player-inline-lyrics">
+                        <LyricsView
+                          track={footerTrack}
+                          text={lyricsText ?? ""}
+                          positionMs={player.positionMs}
+                          offsetMs={lyricsOffsetMs}
+                          source={lyricsSource}
+                          loading={lyricsLoading}
+                          expanded
+                          onImported={(result) =>
+                            handleLyricsImported(footerTrack.id, result)
+                          }
+                          onOffsetSaved={setLyricsOffsetMs}
+                          onExpand={() => setMobileLyricsExpanded(true)}
+                          onClose={() => setMobilePlayerLyricsOpen(false)}
+                          onSeek={(positionMs) =>
+                            void run(() => api.seek(positionMs))
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <button
+                        className="mobile-player-cover-button"
+                        aria-label={
+                          footerTrack.hasLyrics ? "Show lyrics" : "Album art"
                         }
-                      }
-                    : undefined
-                }
-                onPointerCancel={() => {
-                  mobileTrackSwipeStartX.current = null;
-                  setMobileTrackIsDragging(false);
-                  setMobileTrackSwipeOffset(0);
-                }}
-              >
-                {!mobilePlayerLyricsOpen && (
-                  <>
-                    {mobileSwipeNextTrack && (
-                      <div
-                        className="mobile-player-swipe-preview mobile-player-swipe-preview-next"
-                        aria-hidden="true"
+                        onClick={() => {
+                          if (mobileTrackSwipeMoved.current) {
+                            mobileTrackSwipeMoved.current = false;
+                            return;
+                          }
+                          if (footerTrack.hasLyrics)
+                            setMobilePlayerLyricsOpen(true);
+                        }}
                       >
                         <Cover
                           className="mobile-player-cover"
-                          keys={[mobileSwipeNextTrack.artworkKey]}
+                          keys={[footerTrack.artworkKey]}
                         />
-                      </div>
+                      </button>
                     )}
-                    {mobileSwipePreviousTrack && (
-                      <div
-                        className="mobile-player-swipe-preview mobile-player-swipe-preview-previous"
-                        aria-hidden="true"
-                      >
-                        <Cover
-                          className="mobile-player-cover"
-                          keys={[mobileSwipePreviousTrack.artworkKey]}
-                        />
-                      </div>
-                    )}
-                  </>
-                )}
-                {mobilePlayerLyricsOpen ? (
-                  <div className="mobile-player-inline-lyrics">
+                  </div>
+                  {footerTrack.hasLyrics && !mobilePlayerLyricsOpen && (
                     <LyricsView
                       track={footerTrack}
                       text={lyricsText ?? ""}
                       positionMs={player.positionMs}
                       offsetMs={lyricsOffsetMs}
-                      source={lyricsSource}
-                      loading={lyricsLoading}
-                      expanded
-                      onImported={(result) =>
-                        handleLyricsImported(footerTrack.id, result)
-                      }
-                      onOffsetSaved={setLyricsOffsetMs}
-                      onExpand={() => setMobileLyricsExpanded(true)}
-                      onClose={() => setMobilePlayerLyricsOpen(false)}
-                      onSeek={(positionMs) =>
-                        void run(() => api.seek(positionMs))
-                      }
+                      preview
+                      onExpand={() => setMobilePlayerLyricsOpen(true)}
                     />
+                  )}
+                </div>
+                <div className="mobile-player-controls-column">
+                  <div className="mobile-player-track">
+                    <div>
+                      <strong>{footerTrack.title}</strong>
+                      <span className="mobile-player-track-meta">
+                        {footerTrack.hasLyrics && <LyricsBadge />}
+                        <span>{footerTrack.artist}</span>
+                      </span>
+                    </div>
+                    <button
+                      className={
+                        favorites.includes(footerTrack.id) ? "favorite" : ""
+                      }
+                      aria-label="Toggle favorite"
+                      onClick={() => toggleFavorite(footerTrack.id)}
+                    >
+                      <Heart
+                        size={24}
+                        fill={
+                          favorites.includes(footerTrack.id)
+                            ? "url(#michoplay-brand-gradient)"
+                            : "none"
+                        }
+                      />
+                    </button>
                   </div>
-                ) : (
-                  <button
-                    className="mobile-player-cover-button"
-                    aria-label={
-                      footerTrack.hasLyrics ? "Show lyrics" : "Album art"
-                    }
-                    onClick={() => {
-                      if (mobileTrackSwipeMoved.current) {
-                        mobileTrackSwipeMoved.current = false;
-                        return;
+                  <div className="mobile-seek">
+                    <input
+                      type="range"
+                      min="0"
+                      max={Math.max(1, player.durationMs)}
+                      value={Math.min(
+                        seekPreviewMs ?? player.positionMs,
+                        player.durationMs,
+                      )}
+                      style={
+                        {
+                          "--range-value": `${Math.min(100, player.durationMs ? ((seekPreviewMs ?? player.positionMs) / player.durationMs) * 100 : 0)}%`,
+                        } as CSSProperties
                       }
-                      if (footerTrack.hasLyrics)
-                        setMobilePlayerLyricsOpen(true);
-                    }}
-                  >
-                    <Cover
-                      className="mobile-player-cover"
-                      keys={[footerTrack.artworkKey]}
+                      aria-label="Seek"
+                      disabled={!current}
+                      onChange={(event) => previewSeek(Number(event.target.value))}
+                      onPointerUp={(event) =>
+                        void commitSeek(Number(event.currentTarget.value))
+                      }
+                      onKeyUp={(event) =>
+                        void commitSeek(Number(event.currentTarget.value))
+                      }
                     />
-                  </button>
-                )}
-              </div>
-              {footerTrack.hasLyrics && !mobilePlayerLyricsOpen && (
-                <LyricsView
-                  track={footerTrack}
-                  text={lyricsText ?? ""}
-                  positionMs={player.positionMs}
-                  offsetMs={lyricsOffsetMs}
-                  preview
-                  onExpand={() => setMobilePlayerLyricsOpen(true)}
-                />
-              )}
-              <div className="mobile-player-track">
-                <div>
-                  <strong>{footerTrack.title}</strong>
-                  <span className="mobile-player-track-meta">
-                    {footerTrack.hasLyrics && <LyricsBadge />}
-                    <span>{footerTrack.artist}</span>
-                  </span>
+                    <div>
+                      <span>{time(seekPreviewMs ?? player.positionMs)}</span>
+                      <span>{time(player.durationMs)}</span>
+                    </div>
+                  </div>
+                  <div className="mobile-player-controls">
+                    <button
+                      className={`shuffle-control ${player.shuffle ? "active" : ""}`}
+                      aria-label="Shuffle"
+                      onClick={() => void run(api.shuffle)}
+                    >
+                      <Shuffle size={22} />
+                    </button>
+                    <button
+                      aria-label="Previous track"
+                      onClick={() => void run(api.previous)}
+                    >
+                      <SkipBack size={27} fill="currentColor" />
+                    </button>
+                    <button
+                      className="mobile-big-play"
+                      aria-label={player.isPlaying ? "Pause" : "Play"}
+                      onClick={() =>
+                        void run(
+                          current ? api.toggle : () => api.play(footerTrack.id),
+                        )
+                      }
+                    >
+                      {player.isPlaying ? (
+                        <Pause size={28} fill="currentColor" />
+                      ) : (
+                        <Play size={28} fill="currentColor" />
+                      )}
+                    </button>
+                    <button
+                      aria-label="Next track"
+                      onClick={() => void run(api.next)}
+                    >
+                      <SkipForward size={27} fill="currentColor" />
+                    </button>
+                    <button
+                      className={`repeat-control ${player.repeatMode !== "off" ? "active" : ""}`}
+                      aria-label={`Repeat ${player.repeatMode}`}
+                      onClick={() => void run(api.repeat)}
+                    >
+                      ↻
+                      {player.repeatMode === "one" && (
+                        <small className="repeat-one-badge">1</small>
+                      )}
+                    </button>
+                  </div>
+                  <div className="mobile-player-actions has-lyrics">
+                    <button
+                      className={`mobile-player-timer ${player.sleepTimerRemainingMs !== null || player.sleepTimerAtTrackEnd ? "active" : ""}`}
+                      aria-label={
+                        player.sleepTimerRemainingMs !== null
+                          ? `Sleep timer: ${sleepTimerLabel(player.sleepTimerRemainingMs)} remaining`
+                          : player.sleepTimerAtTrackEnd
+                            ? "Sleep timer: end of track"
+                            : "Set sleep timer"
+                      }
+                      onClick={() => setMobileSleepTimerOpen(true)}
+                    >
+                      <Timer size={22} />
+                      {(player.sleepTimerRemainingMs !== null ||
+                        player.sleepTimerAtTrackEnd) && (
+                        <span>
+                          {player.sleepTimerAtTrackEnd
+                            ? "Track end"
+                            : sleepTimerLabel(player.sleepTimerRemainingMs!)}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      className={`mobile-lyrics-trigger ${mobilePlayerLyricsOpen ? "active" : ""}`}
+                      aria-label={
+                        mobilePlayerLyricsOpen ? "Close lyrics" : "Show lyrics"
+                      }
+                      aria-pressed={mobilePlayerLyricsOpen}
+                      title={mobilePlayerLyricsOpen ? "Close lyrics" : "Lyrics"}
+                      onClick={() => setMobilePlayerLyricsOpen((open) => !open)}
+                    >
+                      <Mic2 size={22} />
+                    </button>
+                    <button aria-label="Volume" title="Volume" onClick={() => void run(() => api.nativePlayerSheet("volume", player.volume, equalizerBands, equalizerEnabled))}><Volume2 size={22} /></button>
+                    <button aria-label="Equalizer" title="Equalizer" onClick={() => void run(() => api.nativePlayerSheet("equalizer", player.volume, equalizerBands, equalizerEnabled))}><ListFilter size={22} /></button>
+                    <button
+                      aria-label="Show queue"
+                      onClick={() => setMobileQueueOpen(true)}
+                    >
+                      <ListMusic size={22} />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  className={
-                    favorites.includes(footerTrack.id) ? "favorite" : ""
-                  }
-                  aria-label="Toggle favorite"
-                  onClick={() => toggleFavorite(footerTrack.id)}
-                >
-                  <Heart
-                    size={24}
-                    fill={
-                      favorites.includes(footerTrack.id)
-                        ? "url(#michoplay-brand-gradient)"
-                        : "none"
-                    }
-                  />
-                </button>
-              </div>
-              <div className="mobile-seek">
-                <input
-                  type="range"
-                  min="0"
-                  max={Math.max(1, player.durationMs)}
-                  value={Math.min(
-                    seekPreviewMs ?? player.positionMs,
-                    player.durationMs,
-                  )}
-                  style={
-                    {
-                      "--range-value": `${Math.min(100, player.durationMs ? ((seekPreviewMs ?? player.positionMs) / player.durationMs) * 100 : 0)}%`,
-                    } as CSSProperties
-                  }
-                  aria-label="Seek"
-                  disabled={!current}
-                  onChange={(event) => previewSeek(Number(event.target.value))}
-                  onPointerUp={(event) =>
-                    void commitSeek(Number(event.currentTarget.value))
-                  }
-                  onKeyUp={(event) =>
-                    void commitSeek(Number(event.currentTarget.value))
-                  }
-                />
-                <div>
-                  <span>{time(seekPreviewMs ?? player.positionMs)}</span>
-                  <span>{time(player.durationMs)}</span>
-                </div>
-              </div>
-              <div className="mobile-player-controls">
-                <button
-                  className={`shuffle-control ${player.shuffle ? "active" : ""}`}
-                  aria-label="Shuffle"
-                  onClick={() => void run(api.shuffle)}
-                >
-                  <Shuffle size={22} />
-                </button>
-                <button
-                  aria-label="Previous track"
-                  onClick={() => void run(api.previous)}
-                >
-                  <SkipBack size={27} fill="currentColor" />
-                </button>
-                <button
-                  className="mobile-big-play"
-                  aria-label={player.isPlaying ? "Pause" : "Play"}
-                  onClick={() =>
-                    void run(
-                      current ? api.toggle : () => api.play(footerTrack.id),
-                    )
-                  }
-                >
-                  {player.isPlaying ? (
-                    <Pause size={28} fill="currentColor" />
-                  ) : (
-                    <Play size={28} fill="currentColor" />
-                  )}
-                </button>
-                <button
-                  aria-label="Next track"
-                  onClick={() => void run(api.next)}
-                >
-                  <SkipForward size={27} fill="currentColor" />
-                </button>
-                <button
-                  className={`repeat-control ${player.repeatMode !== "off" ? "active" : ""}`}
-                  aria-label={`Repeat ${player.repeatMode}`}
-                  onClick={() => void run(api.repeat)}
-                >
-                  ↻
-                  {player.repeatMode === "one" && (
-                    <small className="repeat-one-badge">1</small>
-                  )}
-                </button>
-              </div>
-              <div className="mobile-player-actions has-lyrics">
-                <button
-                  className={`mobile-player-timer ${player.sleepTimerRemainingMs !== null || player.sleepTimerAtTrackEnd ? "active" : ""}`}
-                  aria-label={
-                    player.sleepTimerRemainingMs !== null
-                      ? `Sleep timer: ${sleepTimerLabel(player.sleepTimerRemainingMs)} remaining`
-                      : player.sleepTimerAtTrackEnd
-                        ? "Sleep timer: end of track"
-                        : "Set sleep timer"
-                  }
-                  onClick={() => setMobileSleepTimerOpen(true)}
-                >
-                  <Timer size={22} />
-                  {(player.sleepTimerRemainingMs !== null ||
-                    player.sleepTimerAtTrackEnd) && (
-                    <span>
-                      {player.sleepTimerAtTrackEnd
-                        ? "Track end"
-                        : sleepTimerLabel(player.sleepTimerRemainingMs!)}
-                    </span>
-                  )}
-                </button>
-                <button
-                  className={`mobile-lyrics-trigger ${mobilePlayerLyricsOpen ? "active" : ""}`}
-                  aria-label={
-                    mobilePlayerLyricsOpen ? "Close lyrics" : "Show lyrics"
-                  }
-                  aria-pressed={mobilePlayerLyricsOpen}
-                  title={mobilePlayerLyricsOpen ? "Close lyrics" : "Lyrics"}
-                  onClick={() => setMobilePlayerLyricsOpen((open) => !open)}
-                >
-                  <Mic2 size={22} />
-                </button>
-                <button aria-label="Volume" title="Volume" onClick={() => void run(() => api.nativePlayerSheet("volume", player.volume, equalizerBands, equalizerEnabled))}><Volume2 size={22} /></button>
-                <button aria-label="Equalizer" title="Equalizer" onClick={() => void run(() => api.nativePlayerSheet("equalizer", player.volume, equalizerBands, equalizerEnabled))}><ListFilter size={22} /></button>
-                <button
-                  aria-label="Show queue"
-                  onClick={() => setMobileQueueOpen(true)}
-                >
-                  <ListMusic size={22} />
-                </button>
               </div>
             </>
           ) : (
@@ -6543,6 +6551,19 @@ export default function App() {
             </div>
           )}
         </section>
+      )}
+      {isAndroid && mobilePlayerOpen && (
+        <MobileNav
+          mobileTab={mobileTab}
+          section={page.section}
+          downloadCount={mobileDownloadBadgeCount}
+          downloadNavRef={downloadNavRef}
+          onHome={() => setMobileTab("home")}
+          onLibrary={() => setMobileTab("library")}
+          onYoutube={openYoutubePage}
+          onDownloads={openMobileDownloads}
+          onSearch={() => setMobileTab("search")}
+        />
       )}
       {isAndroid && mobileLyricsExpanded && footerTrack && (
         <div className="mobile-lyrics-fullscreen">

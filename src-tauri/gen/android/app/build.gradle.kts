@@ -104,9 +104,10 @@ rust {
 }
 
 dependencies {
-    // The wrapper carries Python and QuickJS; FFmpeg must track its current release.
-    implementation("io.github.junkfood02.youtubedl-android:library:latest.release")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:latest.release")
+    // Keep the wrapper and FFmpeg on the same published release without dynamic lookups.
+    val youtubeDlAndroidVersion = "0.18.1"
+    implementation("io.github.junkfood02.youtubedl-android:library:$youtubeDlAndroidVersion")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$youtubeDlAndroidVersion")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
@@ -115,10 +116,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
-}
-
-configurations.configureEach {
-    resolutionStrategy.cacheDynamicVersionsFor(0, "seconds")
 }
 
 val prepareAndroidDownloader by tasks.registering(PrepareAndroidDownloader::class) {
