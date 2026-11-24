@@ -12111,7 +12111,7 @@ body:has(.android-app),
     min-height: 0;
     flex-direction: column;
     align-items: stretch;
-    gap: 5px;
+    gap: 3px;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: max(env(safe-area-inset-top), 12px) 12px 10px;
@@ -12130,8 +12130,8 @@ body:has(.android-app),
     align-content: center;
     align-items: center;
     justify-items: start;
-    gap: 10px;
-    padding: 0 10px;
+    gap: 8px;
+    padding: 0 8px;
     border-radius: 9px;
     text-align: left;
   }
@@ -12508,17 +12508,42 @@ body:has(.android-app),
   }
 }
 
+@media (orientation: landscape) and (max-width: 599px) {
+  .android-app .mobile-bottom-nav {
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .android-app .mobile-bottom-nav > button:not(.mobile-nav-search) {
+    gap: 1px;
+    padding-inline: 1px;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 760px) and (min-height: 600px) {
+  .android-app .mobile-bottom-nav {
+    gap: 2px;
+  }
+  .android-app .mobile-bottom-nav button {
+    gap: 2px;
+    padding: 1px 2px;
+  }
+}
+
 /* Landscape sheets stay centered and sized to the available height. */
-@media (orientation: landscape) and (min-width: 480px) {
+@media (orientation: landscape) {
   .android-app .mobile-sheet-layer {
     align-items: center;
     justify-content: center;
-    padding: max(env(safe-area-inset-top), 12px) 12px
-      max(env(safe-area-inset-bottom), 12px);
+    padding: max(env(safe-area-inset-top), 12px)
+      max(env(safe-area-inset-right), 12px)
+      max(env(safe-area-inset-bottom), 12px)
+      max(env(safe-area-inset-left), 12px);
   }
   .android-app .mobile-library-action-sheet,
   .android-app .mobile-queue-sheet,
-  .android-app .mobile-sleep-timer-sheet {
+  .android-app .mobile-sleep-timer-sheet,
+  .android-app .mobile-control-sheet,
+  .android-app .mobile-equalizer-sheet {
     max-height: min(
       90dvh,
       calc(
@@ -12531,12 +12556,19 @@ body:has(.android-app),
   }
   .android-app .mobile-library-action-sheet {
     width: min(540px, 100%);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
     gap: 1px;
     padding: 3px 6px max(env(safe-area-inset-bottom), 10px);
   }
   .android-app .mobile-library-action-sheet h2 {
+    grid-column: 1 / -1;
     margin-block: 0 2px;
     font-size: 17px;
+  }
+  .android-app .mobile-library-action-sheet > .mobile-sheet-handle,
+  .android-app .mobile-sleep-timer-sheet > .mobile-sheet-handle {
+    grid-column: 1 / -1;
   }
   .android-app .mobile-library-action-sheet > button {
     min-height: 40px;
@@ -12547,15 +12579,55 @@ body:has(.android-app),
     transition: background-color 0.16s ease;
   }
   .android-app .mobile-queue-sheet {
-    width: min(720px, 100%);
+    width: min(820px, 100%);
+    overflow: hidden;
+    padding: 3px 14px max(env(safe-area-inset-bottom), 10px);
+  }
+  .android-app .mobile-queue-sheet > .mobile-sheet-handle {
+    margin-bottom: 3px;
+  }
+  .android-app .mobile-queue-heading {
+    gap: 8px;
+    padding-bottom: 4px;
+  }
+  .android-app .mobile-queue-heading h2 {
+    font-size: 19px;
+  }
+  .android-app .mobile-queue-current-sticky {
+    margin-inline: -14px;
+    padding: 2px 14px 6px;
   }
   .android-app .mobile-sleep-timer-sheet {
-    width: min(420px, 100%);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    width: min(520px, 100%);
+    overflow-y: auto;
     padding: 3px 8px max(env(safe-area-inset-bottom), 10px);
   }
+  .android-app .mobile-sleep-timer-sheet h2 {
+    grid-column: 1 / -1;
+    padding-bottom: 4px;
+  }
   .android-app .mobile-sleep-timer-sheet > button {
-    min-height: 38px;
+    min-height: 36px;
+    padding-inline: 8px;
     font-size: 13px;
+  }
+  .android-app .mobile-sleep-timer-sheet > button.sleep-timer-cancel {
+    grid-column: 1 / -1;
+  }
+  .android-app .mobile-control-sheet,
+  .android-app .mobile-equalizer-sheet {
+    width: min(560px, 100%);
+    overflow-y: auto;
+    border-radius: 18px;
+    padding: 10px 16px max(env(safe-area-inset-bottom), 12px);
+  }
+  .android-app .mobile-control-sheet h2 {
+    margin: 0 0 10px;
+  }
+  .android-app .mobile-control-volume {
+    padding: 6px 0 10px;
   }
   .android-app .mobile-action-sheet {
     inset: 50% auto auto 50% !important;
@@ -12594,8 +12666,10 @@ body:has(.android-app),
   }
   .android-app .metadata-sheet-layer {
     align-items: center;
-    padding: max(env(safe-area-inset-top), 12px) 12px
-      max(env(safe-area-inset-bottom), 12px);
+    padding: max(env(safe-area-inset-top), 12px)
+      max(env(safe-area-inset-right), 12px)
+      max(env(safe-area-inset-bottom), 12px)
+      max(env(safe-area-inset-left), 12px);
   }
   .android-app .mobile-metadata-sheet {
     width: min(620px, 100%);
@@ -12609,5 +12683,37 @@ body:has(.android-app),
     margin: auto;
     border-radius: 18px;
     padding-bottom: max(env(safe-area-inset-bottom), 12px);
+  }
+  .android-app .add-songs-overlay {
+    padding: max(env(safe-area-inset-top), 12px)
+      max(env(safe-area-inset-right), 12px)
+      max(env(safe-area-inset-bottom), 12px)
+      max(env(safe-area-inset-left), 12px);
+  }
+  .android-app .add-songs-dialog {
+    width: min(680px, 100%);
+    max-height: min(
+      90dvh,
+      calc(
+        100dvh - max(env(safe-area-inset-top), 12px) -
+          max(env(safe-area-inset-bottom), 12px) - 24px
+      )
+    );
+    padding: 12px 16px;
+    border-radius: 18px;
+  }
+  .android-app .add-songs-dialog .dialog-title h2 {
+    font-size: 19px;
+  }
+  .android-app .add-songs-description {
+    margin: 2px 0 8px;
+  }
+  .android-app .add-songs-search {
+    min-height: 40px;
+    margin-bottom: 6px;
+  }
+  .android-app .add-songs-row {
+    min-height: 48px;
+    padding-block: 4px;
   }
 }
