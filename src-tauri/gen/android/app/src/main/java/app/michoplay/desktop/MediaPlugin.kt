@@ -49,6 +49,9 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.withLock
 
 @InvokeArg
+class ReplayExportArgs { var name: String = ""; var mime: String = ""; var dataBase64: String = "" }
+
+@InvokeArg
 class MediaUpdateArgs {
   var title: String = ""
   var artist: String = ""
@@ -174,6 +177,67 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
   fun takePendingShortcut(invoke: Invoke) {
     val action = synchronized(pendingShortcuts) { pendingShortcuts.firstOrNull()?.also { pendingShortcuts.remove(it) } }
     invoke.resolveObject(JSObject().apply { put("action", action) })
+  }
+
+  @Command
+  fun saveReplayExport(invoke: Invoke) {
+    val args = invoke.parseArgs(ReplayExportArgs::class.java)
+    if (!args.name.matches(Regex("MichoPlay-Replay-[A-Za-z0-9.-]+\\.(mp4|webm|png)")) || args.mime !in listOf("video/mp4", "video/webm", "image/png") || args.dataBase64.length > 100_000_000) {
+      invoke.reject("Invalid Replay export.")
+      return
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        type = args.mime
+        addCategory(Intent.CATEGORY_OPENABLE)
+        putExtra(Intent.EXTRA_TITLE, args.name)
+      }
+      activity.runOnUiThread { startActivityForResult(invoke, intent, "onReplayDestinationChosen") }
+      return
+    }
+    io.execute {
+      var destination: Uri? = null
+      try {
+        val bytes = android.util.Base64.decode(args.dataBase64, android.util.Base64.DEFAULT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, args.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, args.mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MichoPlay")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+          }
+          destination = activity.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Downloads is unavailable.")
+          activity.contentResolver.openOutputStream(destination!!)?.use { it.write(bytes) }
+            ?: throw IOException("Downloads is unavailable.")
+          activity.contentResolver.update(destination!!, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        }
+        invoke.resolve(JSObject().apply { put("saved", true) })
+      } catch (_: Exception) {
+        destination?.let { runCatching { activity.contentResolver.delete(it, null, null) } }
+        invoke.reject("Replay couldn’t be saved to Downloads.")
+      }
+    }
+  }
+
+  @ActivityCallback
+  fun onReplayDestinationChosen(invoke: Invoke, result: ActivityResult) {
+    val uri = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || uri == null) {
+      invoke.resolve(JSObject().apply { put("saved", false) })
+      return
+    }
+    io.execute {
+      try {
+        val args = invoke.parseArgs(ReplayExportArgs::class.java)
+        val bytes = android.util.Base64.decode(args.dataBase64, android.util.Base64.DEFAULT)
+        activity.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+          ?: throw IOException("This destination is unavailable.")
+        invoke.resolve(JSObject().apply { put("saved", true) })
+      } catch (_: Exception) {
+        invoke.reject("Replay couldn’t be saved. Choose another destination.")
+      }
+    }
   }
 
   @Command

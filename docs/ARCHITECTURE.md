@@ -20,6 +20,7 @@ The frontend calls Rust through `src/lib/api.ts`. Rust owns local audio playback
 
 ## Storage
 
+- `replay.sqlite` stores native listening sessions, minute buckets, and Replay recording preferences. A bounded worker persists checkpoints; typed Replay commands aggregate date ranges for the story engine and export. See [REPLAY.md](REPLAY.md).
 - `library.sqlite` stores the scanned track index and metadata cache. Artwork files live beside it in the app data directory.
 - `app-data.sqlite` stores durable UI preferences and user collections as keyed JSON values. Existing `michoplay-*` WebView storage is copied into SQLite on first launch; local storage remains a compatibility mirror and browser fallback.
 - The library config stores selected roots and scan options. Library files stay in their original folders; imported audio is copied into app-managed `Music` storage.

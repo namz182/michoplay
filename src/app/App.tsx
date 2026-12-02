@@ -80,6 +80,7 @@ import {
   MobileSettingsPage,
   SettingsPage,
 } from "../screens/settings";
+import { ReplayScreen } from "../features/replay/ReplayScreen";
 import { HomeScreen } from "../screens/home";
 import { MobileDownloadsScreen } from "../screens/downloads";
 import { MobileLibraryScreen } from "../screens/library";
@@ -4217,7 +4218,21 @@ export default function App() {
               aria-hidden={desktopLyricsOpen}
             >
               <>
-                {isAndroid && page.section === "Settings" ? (
+                {page.section === "Replay" ? (
+                  <ReplayScreen
+                    onPlay={(id) => {
+                      const track = trackMap.get(id);
+                      if (track && !hiddenTrackSet.has(id)) playCollection(track, availableTracks);
+                      else setMessage("This song is no longer available in your library.");
+                    }}
+                    onPlayTop={(ids) => {
+                      const playable = ids.filter((id) => trackMap.has(id) && !hiddenTrackSet.has(id));
+                      if (playable.length) void run(() => api.playCollection(playable, playable[0]));
+                      else setMessage("These songs are no longer available in your library.");
+                    }}
+                    onSongs={() => navigate({ section: "Songs" })}
+                  />
+                ) : isAndroid && page.section === "Settings" ? (
                   mobileAboutOpen ? (
                     <MobileAboutPage
                       version={appVersion}

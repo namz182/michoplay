@@ -11,7 +11,7 @@ type Collection = {
   subtitle: string;
   tracks: Track[];
 };
-type Section = "Songs" | "Albums" | "Artists" | "Playlists" | "Folders";
+type Section = "Replay" | "Songs" | "Albums" | "Artists" | "Playlists" | "Folders";
 
 function compareCollectionsByDateAdded(a: Collection, b: Collection) {
   const newestAddedAt = (collection: Collection) =>

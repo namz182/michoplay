@@ -49,6 +49,7 @@
 - Create playlists, save favorites, search the library, and sort collections.
 - Control playback with shuffle, repeat, an editable queue, an equalizer, and a sleep timer.
 - Keep listening history and pick up from the last played track.
+- Open [Your Replay](docs/REPLAY.md) for evolving listening stories, rankings, and local portrait video or summary-image exports (video support depends on the WebView).
 - Discover local audio on Android and add on-device folders without copying songs into app storage. Keep the indexed library available across restarts and use background playback controls.
 - Use keyboard shortcuts and adjust the interface density and zoom.
 - Keep your music library and listening data on your device; no streaming account is required.

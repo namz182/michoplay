@@ -75,3 +75,7 @@ Installed Rust stable 1.99.0 under the user profile with rustup and set it as th
 
 - Folder roots are stored in localStorage and catalog/playback state is in memory; catalog data is rescanned after restart.
 - ALSA development files/pkg-config metadata may be needed to build the Linux audio backend.
+
+### 2026-12-02 — Replay uses native sessions and a shared scene renderer
+
+Implemented always-available Replay with a Rust-owned SQLite ledger, a bounded persistence worker, progressive story registry, and silent portrait video/PNG export. CSS/SVG and deterministic Canvas scenes reuse MichoPlay's palette without new runtime packages. Existing aggregate play counts are not treated as dated history. Legacy Recently Played data stays separate. Platform acceptance remains documented in [REPLAY.md](REPLAY.md); no production build or installer was run.

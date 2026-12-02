@@ -1,4 +1,4 @@
-import { Heart, Home, ListMusic, Music2 } from "lucide-react";
+import { Heart, Home, ListMusic, Music2, Repeat2 } from "lucide-react";
 import type { PlayerSnapshot, Track, YoutubeDownload, YoutubeSearchResult } from "../lib/api";
 import { stored } from "../lib/storage";
 import { youtubeResultSizeText } from "../lib/youtube-size";
@@ -47,6 +47,7 @@ export const navigation: { label: Section; icon: typeof Home }[] = [
   { label: "Songs", icon: Music2 },
   { label: "Playlists", icon: ListMusic },
   { label: "Favorites", icon: Heart },
+  { label: "Replay", icon: Repeat2 },
 ];
 export function defaultVolume() {
   const mobile =

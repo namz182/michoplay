@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type Folder = { path: string; name: string };
 export type Track = {
-  id: number; path: string; title: string; artist: string; album: string; releaseDate: string; addedAt: number; durationMs: number;
+  id: number; path: string; title: string; artist: string; album: string; genre?: string; releaseDate: string; addedAt: number; durationMs: number;
   folderPath: string; folderName: string; rootPath: string; folders: Folder[]; artworkKey: string | null;
   hasLyrics: boolean;
 };

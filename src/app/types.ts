@@ -10,6 +10,7 @@ export type Section =
   | "Favorites"
   | "Recently Played"
   | "Spotify"
+  | "Replay"
   | "Settings";
 export type Detail = {
   kind: "folder" | "album" | "artist" | "playlist";

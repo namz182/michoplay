@@ -1,0 +1,199 @@
+import { api } from "../../lib/api";
+import { drawStory } from "./render";
+import type { ArtworkMap } from "./render";
+import type { ReplaySnapshot, Story } from "./types";
+
+export async function loadArtwork(data: ReplaySnapshot): Promise<ArtworkMap> {
+  const keys = [
+    ...new Set(
+      [
+        ...data.recap.topTracks,
+        ...data.recap.topArtists,
+        ...data.recap.topAlbums,
+      ].flatMap((item) => (item.artworkKey ? [item.artworkKey] : [])),
+    ),
+  ];
+  const images: ArtworkMap = new Map();
+  await Promise.allSettled(
+    keys.map(async (key) => {
+      let timer = 0;
+      const url = await Promise.race([
+        api.artwork(key),
+        new Promise<null>((resolve) => {
+          timer = window.setTimeout(() => resolve(null), 5000);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (!url?.startsWith("data:image/")) return;
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      images.set(key, img);
+    }),
+  );
+  return images;
+}
+export function supportedVideoType() {
+  if (
+    typeof MediaRecorder === "undefined" ||
+    !HTMLCanvasElement.prototype.captureStream
+  )
+    return null;
+  return (
+    [
+      "video/mp4;codecs=avc1.42E01E",
+      "video/webm;codecs=vp8",
+      "video/webm",
+      "video/mp4",
+    ].find((type) => MediaRecorder.isTypeSupported(type)) ?? null
+  );
+}
+export function exportCard(
+  data: ReplaySnapshot,
+  story: Story,
+  images: ArtworkMap,
+): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080;
+  canvas.height = 1920;
+  drawStory(canvas, data, story, 2_000, images, true);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(
+      (blob) =>
+        blob
+          ? resolve(blob)
+          : reject(new Error("Your Replay card couldn’t be created.")),
+      "image/png",
+    ),
+  );
+}
+/** Silent, real-time portrait video. Never captures unrelated windows or microphone audio. */
+export function exportVideo(
+  data: ReplaySnapshot,
+  stories: Story[],
+  images: ArtworkMap,
+  signal: AbortSignal,
+  onProgress: (value: number) => void,
+  reduce = false,
+): Promise<Blob> {
+  const mimeType = supportedVideoType();
+  if (!mimeType)
+    return Promise.reject(
+      new Error(
+        "Video export isn’t supported by this WebView. Save a summary image instead.",
+      ),
+    );
+  if (signal.aborted)
+    return Promise.reject(new DOMException("Export cancelled", "AbortError"));
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080;
+  canvas.height = 1920;
+  drawStory(canvas, data, stories[0], 0, images, reduce);
+  let stream: MediaStream;
+  try {
+    stream = canvas.captureStream(30);
+  } catch {
+    return Promise.reject(
+      new Error("Video capture is unavailable. Save a summary image instead."),
+    );
+  }
+  return new Promise((resolve, reject) => {
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: 4_000_000,
+      });
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      reject(
+        new Error("The video encoder couldn’t start. Try saving an image."),
+      );
+      return;
+    }
+    const chunks: Blob[] = [];
+    let frame = 0;
+    let timeout = 0;
+    let settled = false;
+    let lastPaint = -Infinity;
+    const duration = stories.reduce((sum, story) => sum + story.duration, 0);
+    const started = performance.now();
+    function cleanup() {
+      cancelAnimationFrame(frame);
+      clearTimeout(timeout);
+      stream.getTracks().forEach((track) => track.stop());
+      signal.removeEventListener("abort", abort);
+      document.removeEventListener("visibilitychange", visibility);
+    }
+    function fail(error: Error) {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (recorder.state !== "inactive") recorder.stop();
+      reject(error);
+    }
+    function abort() {
+      fail(new DOMException("Export cancelled", "AbortError"));
+    }
+    function visibility() {
+      if (document.hidden)
+        fail(
+          new Error(
+            "Export stopped when MichoPlay went into the background. Keep Replay open and try again.",
+          ),
+        );
+    }
+    signal.addEventListener("abort", abort, { once: true });
+    document.addEventListener("visibilitychange", visibility);
+    recorder.ondataavailable = (event) => {
+      if (event.data.size) chunks.push(event.data);
+    };
+    recorder.onerror = () =>
+      fail(new Error("Video encoding failed. Try saving a summary image."));
+    recorder.onstop = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (!chunks.length) {
+        reject(new Error("The video encoder returned an empty file."));
+        return;
+      }
+      onProgress(1);
+      resolve(new Blob(chunks, { type: recorder.mimeType }));
+    };
+    function paint(now: number) {
+      if (settled) return;
+      const elapsed = Math.min(duration, now - started);
+      if (now - lastPaint >= 1000 / 30) {
+        let time = Math.min(elapsed, duration - 1);
+        let selected = stories[stories.length - 1];
+        for (const story of stories) {
+          selected = story;
+          if (time < story.duration) break;
+          time -= story.duration;
+        }
+        drawStory(canvas, data, selected, time, images, reduce);
+        onProgress(elapsed / duration);
+        lastPaint = now;
+      }
+      if (elapsed >= duration) {
+        recorder.stop();
+        return;
+      }
+      frame = requestAnimationFrame(paint);
+    }
+    try {
+      recorder.start(1_000);
+      frame = requestAnimationFrame(paint);
+      timeout = window.setTimeout(
+        () => fail(new Error("Video export took too long. Please try again.")),
+        duration + 20_000,
+      );
+    } catch {
+      fail(
+        new Error(
+          "Video recording couldn’t start. Save a summary image instead.",
+        ),
+      );
+    }
+  });
+}

@@ -1,0 +1,33 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { emptyRecap } from "./model";
+import type { Recap } from "./types";
+export const replayApi = {
+  get: (start: number, end: number) =>
+    isTauri()
+      ? invoke<Recap>("replay_get", { start, end })
+      : Promise.resolve(emptyRecap(start, end)),
+  setTracking: (enabled: boolean) =>
+    invoke<void>("replay_set_tracking", { enabled }),
+  clear: () => invoke<void>("replay_clear"),
+};
+export async function saveReplay(blob: Blob, extension: string) {
+  const name = `MichoPlay-Replay-${Date.now()}.${extension}`;
+  if (isTauri()) {
+    const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1]);
+      reader.onerror = () => reject(new Error("Replay could not be prepared."));
+      reader.readAsDataURL(blob);
+    });
+    return invoke<boolean>("replay_save_export", {
+      export: { name, mime: blob.type.split(";")[0], dataBase64 },
+    });
+  }
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return true;
+}

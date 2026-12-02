@@ -44,6 +44,7 @@ use walkdir::WalkDir;
 mod app_data;
 #[cfg(not(target_os = "android"))]
 mod captions;
+mod replay;
 use app_data::{app_data_load, app_data_migrate, app_data_save};
 #[cfg(not(target_os = "android"))]
 use captions::vtt_to_lrc;
@@ -224,6 +225,8 @@ struct Track {
     artist: String,
     album: String,
     release_date: String,
+    #[serde(default)]
+    genre: String,
     duration_ms: u64,
     added_at: u64,
     folder_path: String,
@@ -794,6 +797,7 @@ struct PlayerCore {
     sink: Option<Sink>,
     output_failed: Arc<AtomicBool>,
     is_playing: bool,
+    replay: replay::Tracker,
     resume_after_interruption: bool,
     #[cfg(any(target_os = "android", test))]
     audio_focus_generation: u64,
@@ -915,21 +919,11 @@ fn apply_android_media_action(core: &mut PlayerCore, action: &str) -> Result<(),
                 .as_ref()
                 .is_some_and(|sink| sink.get_pos() > Duration::from_secs(3))
             {
-                return core
-                    .sink
-                    .as_ref()
-                    .expect("sink checked above")
-                    .try_seek(Duration::ZERO)
-                    .map_err(|_| "This audio format can’t seek.".to_owned());
+                return core.seek_to(0);
             }
             let index = core.current_queue_index.unwrap_or(0);
             if index == 0 && core.repeat_mode == "off" {
-                return core
-                    .sink
-                    .as_ref()
-                    .ok_or_else(|| "No song is loaded.".to_owned())?
-                    .try_seek(Duration::ZERO)
-                    .map_err(|_| "This audio format can’t seek.".to_owned());
+                return core.seek_to(0);
             }
             core.play_queue_index(if index == 0 {
                 core.queue.len() - 1
@@ -941,11 +935,7 @@ fn apply_android_media_action(core: &mut PlayerCore, action: &str) -> Result<(),
             let position = action[5..]
                 .parse::<u64>()
                 .map_err(|_| "Invalid playback position.".to_owned())?;
-            core.sink
-                .as_ref()
-                .ok_or_else(|| "No song is loaded.".to_owned())?
-                .try_seek(Duration::from_millis(position))
-                .map_err(|_| "This audio format can’t seek.".to_owned())
+            core.seek_to(position)
         }
         action if action.starts_with("seek-by:") => {
             let delta = action[8..]
@@ -962,10 +952,7 @@ fn apply_android_media_action(core: &mut PlayerCore, action: &str) -> Result<(),
                 .map(|track| track.track.duration_ms)
                 .unwrap_or(0);
             let position = sink.get_pos().as_millis() as i64;
-            sink.try_seek(Duration::from_millis(
-                (position + delta).clamp(0, duration as i64) as u64,
-            ))
-            .map_err(|_| "This audio format can’t seek.".to_owned())
+            core.seek_to((position + delta).clamp(0, duration as i64) as u64)
         }
         _ => Ok(()),
     }
@@ -1310,7 +1297,7 @@ fn read_track(path: &Path, id: u64, root: &Path, sidecar: Option<Arc<Artwork>>) 
         .unwrap_or("Unknown track")
         .to_owned();
 
-    let (title, artist, album, release_date, duration_ms) = Probe::open(path)
+    let (title, artist, album, release_date, genre, duration_ms) = Probe::open(path)
         .and_then(|probe| probe.read())
         .map(|tagged| {
             if let Some(picture) = tagged
@@ -1353,6 +1340,7 @@ fn read_track(path: &Path, id: u64, root: &Path, sidecar: Option<Arc<Artwork>>) 
                 })
                 .unwrap_or_default()
                 .to_owned(),
+                get(ItemKey::Genre, ""),
                 props.duration().as_millis().min(u64::MAX as u128) as u64,
             )
         })
@@ -1361,6 +1349,7 @@ fn read_track(path: &Path, id: u64, root: &Path, sidecar: Option<Arc<Artwork>>) 
                 fallback_title,
                 "Unknown artist".to_owned(),
                 "Unknown album".to_owned(),
+                String::new(),
                 String::new(),
                 0,
             )
@@ -1403,6 +1392,7 @@ fn read_track(path: &Path, id: u64, root: &Path, sidecar: Option<Arc<Artwork>>) 
             artist,
             album,
             release_date,
+            genre,
             duration_ms,
             added_at,
             folder_path: parent.to_string_lossy().into_owned(),
@@ -1775,6 +1765,7 @@ fn load_library_cache(storage_dir: &Path) -> HashMap<String, CachedTrack> {
         .filter_map(
             |(path, root_path, file_size, modified_at, track_json, artwork_mime)| {
                 let mut track: Track = serde_json::from_str(&track_json).ok()?;
+                let has_genre = track_json.contains("\"genre\":");
                 if track.path.is_empty() {
                     track.path = path.clone();
                 }
@@ -1783,7 +1774,11 @@ fn load_library_cache(storage_dir: &Path) -> HashMap<String, CachedTrack> {
                     CachedTrack {
                         path,
                         root_path,
-                        file_size: file_size.max(0) as u64,
+                        file_size: if has_genre {
+                            file_size.max(0) as u64
+                        } else {
+                            u64::MAX
+                        },
                         modified_at: modified_at.max(0) as u64,
                         track,
                         artwork_mime,
@@ -1809,7 +1804,7 @@ fn write_library_cache(
         let mut scanned =
             transaction.prepare("INSERT OR IGNORE INTO scan_paths(path) VALUES (?1)")?;
         let mut existing = transaction
-            .prepare("SELECT root_path, file_size, modified_at FROM tracks WHERE path = ?1")?;
+            .prepare("SELECT root_path, file_size, modified_at FROM tracks WHERE path = ?1 AND json_type(track_json, '$.genre') IS NOT NULL")?;
         let mut upsert = transaction.prepare(
             "INSERT INTO tracks(path, root_path, title, artist, album, folder_path, file_size, modified_at, track_json, artwork_mime)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -2003,7 +1998,7 @@ fn clear_dirty_roots(roots: &[PathBuf]) {
 
 fn cached_tracks_for_roots(storage_dir: &Path, roots: &[PathBuf]) -> Option<Vec<LibraryTrack>> {
     let cached = load_library_cache(storage_dir);
-    if cached.is_empty() {
+    if cached.is_empty() || cached.values().any(|entry| entry.file_size == u64::MAX) {
         return None;
     }
     let expected_roots = roots
@@ -2368,7 +2363,43 @@ impl PlayerCore {
         Ok(())
     }
 
+    fn seek_to(&mut self, position_ms: u64) -> Result<(), String> {
+        self.track_listening();
+        let duration = self
+            .current_queue_index
+            .and_then(|i| self.queue.get(i))
+            .and_then(|id| self.track_indices.get(id))
+            .map(|i| self.tracks[*i].track.duration_ms)
+            .unwrap_or(0);
+        let position_ms = if duration > 0 {
+            position_ms.min(duration)
+        } else {
+            position_ms
+        };
+        self.sink
+            .as_ref()
+            .ok_or_else(|| "No song is loaded.".to_owned())?
+            .try_seek(Duration::from_millis(position_ms))
+            .map_err(|_| "This audio format can’t seek.".to_owned())?;
+        self.replay.rebase(position_ms);
+        Ok(())
+    }
+
+    fn track_listening(&mut self) {
+        let position = self
+            .sink
+            .as_ref()
+            .map(|sink| sink.get_pos().as_millis() as u64)
+            .unwrap_or(0);
+        let ended = self.is_playing && self.sink.as_ref().is_some_and(Sink::empty);
+        self.replay.observe(position, self.is_playing, ended);
+        if ended {
+            self.replay.finish(true);
+        }
+    }
+
     fn set_playing(&mut self, playing: bool) -> Result<(), String> {
+        self.track_listening();
         self.discard_failed_output();
         self.resume_after_interruption = false;
         if !playing {
@@ -2394,6 +2425,12 @@ impl PlayerCore {
             sink.play();
         }
         self.is_playing = true;
+        let pos = self
+            .sink
+            .as_ref()
+            .map(|sink| sink.get_pos().as_millis() as u64)
+            .unwrap_or(0);
+        self.replay.rebase(pos);
         Ok(())
     }
 
@@ -2456,6 +2493,7 @@ impl PlayerCore {
     }
 
     fn replace_library(&mut self, roots: Vec<PathBuf>, tracks: Vec<LibraryTrack>) -> Vec<Track> {
+        self.track_listening();
         let views = tracks.iter().map(|track| track.track.clone()).collect();
         let current_id = self
             .current_queue_index
@@ -2512,6 +2550,7 @@ impl PlayerCore {
             }
         }
         if self.current_queue_index.is_none() {
+            self.replay.finish(false);
             self.resume_after_interruption = false;
             self.is_playing = false;
             if let Some(sink) = &self.sink {
@@ -2592,6 +2631,8 @@ impl PlayerCore {
                 None => None,
             };
             let Some(next) = next else {
+                self.track_listening();
+                self.replay.finish(false);
                 self.is_playing = false;
                 if let Some(sink) = &self.sink {
                     sink.stop();
@@ -2662,6 +2703,9 @@ impl PlayerCore {
             sink.set_volume(self.volume.clamp(0.0, 1.0));
             self.sink = Some(sink);
         }
+        self.track_listening();
+        self.replay.finish(false);
+        self.replay.start(&self.tracks[track_index].track);
         let sink = self.sink.as_ref().expect("sink initialized");
         sink.clear();
         sink.append(EqualizerSource::new(
@@ -2700,6 +2744,7 @@ impl PlayerCore {
     }
 
     fn snapshot(&mut self) -> PlayerSnapshot {
+        self.track_listening();
         self.discard_failed_output();
         let track_ended = self.is_playing && self.sink.as_ref().is_some_and(Sink::empty);
         let timer_expired = self
@@ -6030,6 +6075,8 @@ async fn library_delete_track(
         .and_then(|index| core.queue.get(index))
         .copied();
     if playing_track == Some(track_id) {
+        core.track_listening();
+        core.replay.finish(false);
         if let Some(sink) = core.sink.take() {
             sink.stop();
         }
@@ -6219,6 +6266,7 @@ fn player_previous(state: State<'_, AppState>) -> Result<(), String> {
         .0
         .lock()
         .map_err(|_| "The player is unavailable.".to_owned())?;
+    core.track_listening();
     if core.queue.is_empty() {
         return Err("Add a music folder first.".to_owned());
     }
@@ -6230,21 +6278,11 @@ fn player_previous(state: State<'_, AppState>) -> Result<(), String> {
         .as_ref()
         .is_some_and(|sink| sink.get_pos() > Duration::from_secs(3))
     {
-        core.sink
-            .as_ref()
-            .expect("sink exists")
-            .try_seek(Duration::ZERO)
-            .map_err(|_| "This audio format can’t seek.".to_owned())?;
-        return Ok(());
+        return core.seek_to(0);
     }
     let index = core.current_queue_index.unwrap_or(0);
     if index == 0 && core.repeat_mode == "off" {
-        core.sink
-            .as_ref()
-            .expect("sink exists")
-            .try_seek(Duration::ZERO)
-            .map_err(|_| "This audio format can’t seek.".to_owned())?;
-        return Ok(());
+        return core.seek_to(0);
     }
     let previous = if index == 0 {
         core.queue.len() - 1
@@ -6286,16 +6324,11 @@ fn player_toggle_repeat(state: State<'_, AppState>) -> Result<(), String> {
 #[cfg_attr(target_os = "android", tauri::command(async))]
 #[cfg_attr(not(target_os = "android"), tauri::command)]
 fn player_seek(position_ms: u64, state: State<'_, AppState>) -> Result<(), String> {
-    let core = state
+    let mut core = state
         .0
         .lock()
         .map_err(|_| "The player is unavailable.".to_owned())?;
-    let sink = core
-        .sink
-        .as_ref()
-        .ok_or_else(|| "No song is loaded.".to_owned())?;
-    sink.try_seek(Duration::from_millis(position_ms))
-        .map_err(|_| "This audio format can’t seek.".to_owned())
+    core.seek_to(position_ms)
 }
 
 #[cfg_attr(target_os = "android", tauri::command(async))]
@@ -6448,6 +6481,8 @@ pub fn run() {
                 }
             };
             fs::create_dir_all(&storage_dir)?;
+            // An unavailable analytics database must never prevent music playback.
+            let _ = replay::initialize(app.handle(), &storage_dir);
             #[cfg(not(target_os = "android"))]
             {
                 let downloads_path = storage_dir.join("downloads.json");
@@ -6727,6 +6762,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            replay::replay_get,
+            replay::replay_set_tracking,
+            replay::replay_clear,
+            replay::replay_save_export,
             library_import_audio_files,
             library_import_and_play_audio_files,
             library_import_directory,
@@ -6791,8 +6830,16 @@ pub fn run() {
             media_update,
             media_stop
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MichoPlay");
+        .build(tauri::generate_context!())
+        .expect("error while preparing MichoPlay")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                if let Ok(mut core) = app.state::<AppState>().0.lock() {
+                    core.track_listening();
+                    core.replay.flush_on_exit();
+                }
+            }
+        });
 }
 
 #[cfg(test)]
@@ -7021,6 +7068,7 @@ mod tests {
                     artist: "Artist".into(),
                     album: "Album".into(),
                     release_date: String::new(),
+                    genre: String::new(),
                     duration_ms: 1000,
                     added_at: id,
                     folder_path: "/music".into(),

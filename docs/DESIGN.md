@@ -68,3 +68,7 @@ Reuse components and keep interaction patterns consistent across screens. Toolti
 ## Content and states
 
 Design explicit states for no folders, scanning, empty library, no search results, unreadable folders, corrupt tags, unsupported codecs, missing files, unavailable output device, and recovery actions. Explain permission requests in context and never imply cloud access for local features.
+
+## Replay storytelling
+
+Replay uses the existing blush (`#F5C6BE`), cream (`#F5EEE8`), and mint (`#D8EEE4`) with a plum ink (`#1D1925`) and muted violet (`#73608D`) for its narrative scenes. Oversized type, petal shapes, artwork, and sound ripples are confined to this occasional celebratory experience. Dashboard controls remain still. Preview, PNG, and video use one deterministic Canvas renderer; reduced motion uses static completed scenes and manual navigation. See [REPLAY.md](REPLAY.md) for timing and accessibility behavior.
