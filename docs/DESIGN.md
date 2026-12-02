@@ -71,4 +71,4 @@ Design explicit states for no folders, scanning, empty library, no search result
 
 ## Replay storytelling
 
-Replay uses the existing blush (`#F5C6BE`), cream (`#F5EEE8`), and mint (`#D8EEE4`) with a plum ink (`#1D1925`) and muted violet (`#73608D`) for its narrative scenes. Oversized type, petal shapes, artwork, and sound ripples are confined to this occasional celebratory experience. Dashboard controls remain still. Preview, PNG, and video use one deterministic Canvas renderer; reduced motion uses static completed scenes and manual navigation. See [REPLAY.md](REPLAY.md) for timing and accessibility behavior.
+Replay uses a dark plum canvas with blush, mint, violet, cyan, and peach gradients, animated glow, and local album artwork. Oversized type, orbital forms, and sound ripples are confined to this occasional celebratory experience. Dashboard controls remain still. Preview, PNG, and video use one deterministic Canvas renderer; video can include short local song excerpts with fades, and reduced motion uses static completed scenes and manual navigation. See [REPLAY.md](REPLAY.md) for timing and accessibility behavior.

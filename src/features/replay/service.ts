@@ -9,6 +9,8 @@ export const replayApi = {
   setTracking: (enabled: boolean) =>
     invoke<void>("replay_set_tracking", { enabled }),
   clear: () => invoke<void>("replay_clear"),
+  excerpt: (trackId: number) =>
+    invoke<string>("replay_audio_excerpt", { trackId, excerptMs: 10_000 }),
 };
 export async function saveReplay(blob: Blob, extension: string) {
   const name = `MichoPlay-Replay-${Date.now()}.${extension}`;

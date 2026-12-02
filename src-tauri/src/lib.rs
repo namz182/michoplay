@@ -45,6 +45,7 @@ mod app_data;
 #[cfg(not(target_os = "android"))]
 mod captions;
 mod replay;
+mod replay_audio;
 use app_data::{app_data_load, app_data_migrate, app_data_save};
 #[cfg(not(target_os = "android"))]
 use captions::vtt_to_lrc;
@@ -6762,6 +6763,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            replay_audio::replay_audio_excerpt,
             replay::replay_get,
             replay::replay_set_tracking,
             replay::replay_clear,

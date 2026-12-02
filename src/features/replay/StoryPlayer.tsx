@@ -10,6 +10,8 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { drawStory, storyDescription } from "./render";
@@ -22,16 +24,19 @@ import {
 } from "./export";
 import { saveReplay } from "./service";
 import type { ReplaySnapshot } from "./types";
+import type { ReplayAudio } from "./audio";
+import { minutes, number } from "./model";
 import { useReducedMotion } from "./useReducedMotion";
 
 export function StoryPlayer({
   data,
+  audio,
   onClose,
 }: {
   data: ReplaySnapshot;
+  audio: ReplayAudio;
   onClose: () => void;
 }) {
-  const sharePanel = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDialogElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
     elapsed = useRef(0),
@@ -39,7 +44,9 @@ export function StoryPlayer({
     progressBars = useRef<(HTMLSpanElement | null)[]>([]),
     images = useRef<ArtworkMap>(new Map()),
     abort = useRef<AbortController | null>(null),
-    hold = useRef<{ x: number; y: number; time: number } | null>(null);
+    hold = useRef<{ x: number; y: number; time: number } | null>(null),
+    disposeTimer = useRef(0),
+    firstExport = useRef<HTMLButtonElement>(null);
   const [index, setIndex] = useState(() =>
       Math.max(
         0,
@@ -47,6 +54,7 @@ export function StoryPlayer({
       ),
     ),
     [paused, setPaused] = useState(false),
+    [muted, setMuted] = useState(false),
     [holding, setHolding] = useState(false),
     [hidden, setHidden] = useState(document.hidden),
     [finished, setFinished] = useState(false),
@@ -54,40 +62,66 @@ export function StoryPlayer({
     [exporting, setExporting] = useState(false),
     [progress, setProgress] = useState(0),
     [notice, setNotice] = useState(""),
-    [scope, setScope] = useState<"all" | "current">("all");
-  const reduce = useReducedMotion();
-  const story = data.stories[index];
+    [scope, setScope] = useState<"all" | "current">("all"),
+    [withMusic, setWithMusic] = useState(Boolean(data.soundtrack?.length));
+  const reduce = useReducedMotion(),
+    story = data.stories[index],
+    cue =
+      audio.trackFor(data, story, index) ??
+      data.soundtrack?.[index % (data.soundtrack.length || 1)];
   const stopped =
     paused || holding || hidden || exporting || finished || !ready;
   useEffect(() => {
+    clearTimeout(disposeTimer.current);
     const before = document.activeElement as HTMLElement | null;
     dialog.current?.showModal();
     canvas.current?.focus({ preventScroll: true });
-    const onVisibility = () => setHidden(document.hidden);
-    document.addEventListener("visibilitychange", onVisibility);
+    const visibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       abort.current?.abort();
-      document.removeEventListener("visibilitychange", onVisibility);
+      audio.pause();
+      disposeTimer.current = window.setTimeout(() => audio.dispose(), 0);
+      document.removeEventListener("visibilitychange", visibility);
       before?.focus();
     };
-  }, []);
+  }, [audio]);
   useEffect(() => {
     let active = true;
-    void loadArtwork(data).then((art) => {
-      if (active) {
+    void Promise.all([loadArtwork(data), audio.prepare(data.soundtrack ?? [])])
+      .then(([art]) => {
+        if (!active) return;
         images.current = art;
         setReady(true);
-      }
-    });
+        if (data.soundtrack?.length && !audio.available.length)
+          setNotice(
+            "These local songs couldn’t be prepared. You can continue without sound.",
+          );
+      })
+      .catch(() => {
+        if (active) {
+          setReady(true);
+          setNotice(
+            "Local audio is unavailable. You can continue without sound.",
+          );
+        }
+      });
     return () => {
       active = false;
     };
-  }, [data]);
+  }, [data, audio]);
   useEffect(() => {
     elapsed.current = 0;
     previousTime.current = 0;
-    setFinished(false);
   }, [index]);
+  useEffect(() => {
+    if (stopped || muted) audio.pause();
+    else audio.play(data, story, index, elapsed.current);
+    return () => audio.pause(0.18);
+  }, [audio, data, story, index, stopped, muted]);
+  useEffect(() => {
+    if (finished) firstExport.current?.focus({ preventScroll: true });
+  }, [finished]);
   useEffect(() => {
     let frame = 0;
     previousTime.current = 0;
@@ -96,7 +130,8 @@ export function StoryPlayer({
         ? Math.min(100, now - previousTime.current)
         : 0;
       previousTime.current = now;
-      if (!stopped && !reduce) elapsed.current += delta;
+      if (!stopped)
+        elapsed.current = Math.min(story.duration, elapsed.current + delta);
       if (canvas.current)
         drawStory(
           canvas.current,
@@ -105,6 +140,7 @@ export function StoryPlayer({
           reduce ? 2000 : elapsed.current,
           images.current,
           reduce,
+          cue,
         );
       progressBars.current.forEach((bar, i) => {
         if (bar)
@@ -115,14 +151,34 @@ export function StoryPlayer({
         else setFinished(true);
         return;
       }
-      if (!stopped && !reduce) frame = requestAnimationFrame(tick);
+      if (!stopped && (!reduce || elapsed.current < story.duration))
+        frame = requestAnimationFrame(tick);
     }
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [data, index, story, stopped, reduce]);
+  }, [data, index, story, stopped, reduce, cue]);
   function move(delta: number) {
-    if (exporting) return;
+    if (exporting || finished) return;
+    if (index === data.stories.length - 1 && delta > 0) {
+      setFinished(true);
+      return;
+    }
     setIndex((i) => Math.max(0, Math.min(data.stories.length - 1, i + delta)));
+  }
+  function again() {
+    elapsed.current = 0;
+    setIndex(0);
+    setFinished(false);
+    setPaused(false);
+    setNotice("");
+  }
+  async function toggleSound() {
+    try {
+      await audio.unlock();
+      setMuted((value) => !value);
+    } catch {
+      setNotice("Sound couldn’t be started. Try again.");
+    }
   }
   async function share(video: boolean) {
     if (exporting) return;
@@ -132,6 +188,7 @@ export function StoryPlayer({
     setProgress(0);
     setNotice("");
     try {
+      await audio.unlock();
       const blob = video
         ? await exportVideo(
             data,
@@ -140,6 +197,7 @@ export function StoryPlayer({
             controller.signal,
             setProgress,
             reduce,
+            withMusic ? audio : undefined,
           )
         : await exportCard(
             data,
@@ -170,12 +228,13 @@ export function StoryPlayer({
   }
   const close = () => {
     abort.current?.abort();
+    audio.pause();
     onClose();
   };
   return createPortal(
     <dialog
       ref={dialog}
-      className="replay-dialog"
+      className={`replay-dialog${finished ? " is-finished" : ""}`}
       aria-label="MichoPlay Replay story player"
       onCancel={(event) => {
         event.preventDefault();
@@ -194,22 +253,67 @@ export function StoryPlayer({
         }
         if (
           event.key === " " &&
-          !(event.target as HTMLElement).closest("button,a,select,input")
+          !(event.target as HTMLElement).closest("button,a")
         ) {
           event.preventDefault();
-          setPaused((v) => !v);
+          setPaused((value) => !value);
         }
       }}
     >
-      <div className="replay-player-layout">
-        <div className="replay-player-stage">
+      {cue?.artworkKey && images.current.get(cue.artworkKey)?.src && (
+        <img
+          className="replay-immersive-art"
+          src={images.current.get(cue.artworkKey)!.src}
+          alt=""
+        />
+      )}
+      <div className="replay-immersive-glow" aria-hidden="true" />
+      <div className="replay-player-shell">
+        <header className="replay-player-toolbar">
+          <button aria-label="Close Replay" onClick={close}>
+            <ArrowLeft size={22} />
+          </button>
+          <div>
+            <button
+              aria-label={muted ? "Unmute Replay" : "Mute Replay"}
+              aria-pressed={muted}
+              onClick={() => void toggleSound()}
+              disabled={!ready || !audio.available.length}
+            >
+              {muted ? <VolumeX size={21} /> : <Volume2 size={21} />}
+            </button>
+            {!finished && (
+              <button
+                aria-label={paused ? "Resume stories" : "Pause stories"}
+                onClick={() => setPaused((value) => !value)}
+              >
+                {paused ? <Play size={21} /> : <Pause size={21} />}
+              </button>
+            )}
+            <button
+              aria-label="Toggle fullscreen"
+              onClick={() => {
+                if (document.fullscreenElement)
+                  void document.exitFullscreen().catch(() => {});
+                else
+                  void dialog.current
+                    ?.requestFullscreen?.()
+                    .catch(() => setNotice("Fullscreen is unavailable."));
+              }}
+            >
+              <Maximize2 size={19} />
+            </button>
+          </div>
+        </header>
+        <div className="replay-player-stage" hidden={finished}>
           <canvas
             ref={canvas}
             tabIndex={0}
             width={1080}
             height={1920}
             role="img"
-            aria-label={storyDescription(story, data)}
+            aria-label={`${storyDescription(story, data)}${cue ? ` Music: ${cue.title} by ${cue.artist}.` : ""}`}
+            title={cue ? `${cue.title} — ${cue.artist}` : undefined}
             onPointerDown={(event) => {
               if (exporting) return;
               hold.current = {
@@ -227,9 +331,9 @@ export function StoryPlayer({
               if (!start || exporting) return;
               const dx = event.clientX - start.x,
                 dy = event.clientY - start.y;
-              if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+              if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy))
                 move(dx < 0 ? 1 : -1);
-              } else if (
+              else if (
                 performance.now() - start.time < 250 &&
                 Math.abs(dx) < 15 &&
                 Math.abs(dy) < 15
@@ -252,7 +356,6 @@ export function StoryPlayer({
                 key={item.id}
                 aria-label={`Go to ${item.title}`}
                 aria-current={i === index ? "step" : undefined}
-                disabled={exporting}
                 onClick={() => setIndex(i)}
               >
                 <span
@@ -263,173 +366,141 @@ export function StoryPlayer({
               </button>
             ))}
           </div>
-          <div className="replay-player-top">
-            <button aria-label="Close Replay" onClick={close}>
-              <ArrowLeft size={21} />
-            </button>
-            <span>
-              {index + 1} / {data.stories.length}
-            </span>
-            <button
-              aria-label="Replay export options"
-              onClick={() =>
-                sharePanel.current?.scrollIntoView({
-                  behavior: reduce ? "auto" : "smooth",
-                  block: "start",
-                })
-              }
-            >
-              <Download size={19} />
-            </button>
-            <button
-              aria-label={paused ? "Resume stories" : "Pause stories"}
-              onClick={() => setPaused((v) => !v)}
-            >
-              {paused ? <Play size={19} /> : <Pause size={19} />}
-            </button>
-          </div>
           {!ready && (
-            <div className="replay-player-overlay">Preparing your artwork…</div>
+            <div className="replay-player-overlay">Preparing your music…</div>
           )}
-          {finished && (
-            <div className="replay-end">
-              <button
-                onClick={() => {
-                  elapsed.current = 0;
-                  setFinished(false);
-                  setIndex(0);
-                }}
-              >
-                <RotateCcw size={17} />
-                Play it again
-              </button>
-            </div>
-          )}
-          <div className="replay-player-controls">
+          <nav className="replay-player-controls" aria-label="Story navigation">
             <button
               aria-label="Previous story"
-              disabled={index === 0 || exporting}
+              disabled={index === 0}
               onClick={() => move(-1)}
             >
-              <ChevronLeft />
+              <ChevronLeft size={22} />
             </button>
-            <span>{story.title}</span>
             <button
-              aria-label="Next story"
-              disabled={index === data.stories.length - 1 || exporting}
+              aria-label={
+                index === data.stories.length - 1
+                  ? "Finish Replay"
+                  : "Next story"
+              }
               onClick={() => move(1)}
             >
-              <ChevronRight />
+              <ChevronRight size={22} />
             </button>
-          </div>
+          </nav>
         </div>
-        <aside ref={sharePanel} className="replay-share-panel">
-          <div className="replay-share-header">
-            <span className="replay-wordmark">
-              Replay<span>↻</span>
-            </span>
+        {finished && (
+          <section className="replay-finale" aria-label="Save your Replay">
             <button
-              aria-label="Close Replay"
-              className="icon-button"
-              onClick={close}
+              className="replay-finale-close"
+              aria-label="Back to stories"
+              onClick={() => {
+                elapsed.current = 0;
+                previousTime.current = 0;
+                setFinished(false);
+              }}
             >
-              <X size={21} />
+              <X size={20} />
             </button>
-          </div>
-          <h2>A story worth keeping.</h2>
-          <p>Save your Replay and take the feeling with you.</p>
-          <label className="replay-export-scope">
-            Video includes
+            <h1>
+              Replay<span>↻</span>
+            </h1>
+            <div className="replay-finale-stats">
+              <div>
+                <strong>{number(minutes(data.recap))}</strong>
+                <span>minutes</span>
+              </div>
+              <div>
+                <strong>{number(data.recap.uniqueTracks)}</strong>
+                <span>songs</span>
+              </div>
+              <div>
+                <strong>{number(data.recap.uniqueArtists)}</strong>
+                <span>artists</span>
+              </div>
+            </div>
             <select
+              className="replay-export-select"
+              aria-label="Video includes"
               value={scope}
               disabled={exporting}
               onChange={(event) =>
                 setScope(event.target.value as "all" | "current")
               }
             >
-              <option value="all">All {data.stories.length} stories</option>
-              <option value="current">This story</option>
+              <option value="all">Full Replay</option>
+              <option value="current">Last story</option>
             </select>
-          </label>
-          <button
-            className="replay-button primary"
-            disabled={!ready || exporting || !supportedVideoType()}
-            onClick={() => void share(true)}
-          >
-            <Download size={18} />
-            Export video
-          </button>
-          {!supportedVideoType() && (
-            <small>
-              Video recording is unavailable in this WebView. You can still save
-              an image.
-            </small>
-          )}
-          <button
-            className="replay-button secondary"
-            disabled={!ready || exporting}
-            onClick={() => void share(false)}
-          >
-            <ImageDown size={18} />
-            Save summary image
-          </button>
-          {exporting && (
-            <div className="replay-export-status">
-              <progress
-                max={1}
-                value={progress}
-                aria-label="Rendering Replay video"
-              />
-              <span>
-                {progress < 1
-                  ? `Creating your Replay… ${Math.round(progress * 100)}%`
-                  : "Preparing your file…"}
-              </span>
-              <button
-                disabled={progress >= 1}
-                onClick={() => abort.current?.abort()}
-              >
-                Cancel export
-              </button>
-            </div>
-          )}
-          <p className="replay-notice" role="status">
-            {notice}
-          </p>
-          <div className="replay-export-details">
-            <span>1080 × 1920</span>
-            <span>Saved on your device</span>
-            <span>
-              Silent video •{" "}
-              {Math.round(
-                (scope === "all"
-                  ? data.stories.reduce((sum, s) => sum + s.duration, 0)
-                  : story.duration) / 1000,
-              )}{" "}
-              seconds
-            </span>
-          </div>
-          <p className="replay-player-hint">
-            Tap to move. Hold to pause. Swipe or use the arrow keys.
-            {reduce ? " Reduced motion is on; advance stories manually." : ""}
-          </p>
-          <button
-            className="replay-fullscreen"
-            onClick={() => {
-              if (document.fullscreenElement)
-                void document
-                  .exitFullscreen()
-                  .catch(() => setNotice("Fullscreen is unavailable."));
-              else
-                void dialog.current
-                  ?.requestFullscreen?.()
-                  .catch(() => setNotice("Fullscreen is unavailable."));
-            }}
-          >
-            <Maximize2 size={15} />
-            Fullscreen
-          </button>
-        </aside>
+            {Boolean(data.soundtrack?.length) && (
+              <label className="replay-music-toggle">
+                <input
+                  type="checkbox"
+                  checked={withMusic}
+                  disabled={exporting}
+                  onChange={(event) => setWithMusic(event.target.checked)}
+                />
+                Include music
+              </label>
+            )}
+            <button
+              ref={firstExport}
+              className="replay-button primary"
+              disabled={
+                !ready ||
+                exporting ||
+                !supportedVideoType(withMusic) ||
+                (withMusic && !audio.available.length)
+              }
+              onClick={() => void share(true)}
+            >
+              <Download size={18} />
+              Export video
+            </button>
+            {!supportedVideoType(withMusic) && (
+              <p>
+                Video recording is unavailable in this WebView. You can still
+                save an image.
+              </p>
+            )}
+            <button
+              className="replay-button secondary"
+              disabled={!ready || exporting}
+              onClick={() => void share(false)}
+            >
+              <ImageDown size={18} />
+              Save image
+            </button>
+            {exporting && (
+              <div className="replay-export-status">
+                <progress
+                  max={1}
+                  value={progress}
+                  aria-label="Rendering Replay video"
+                />
+                <span>
+                  {progress < 1 ? `${Math.round(progress * 100)}%` : "Saving…"}
+                </span>
+                <button
+                  disabled={progress >= 1}
+                  onClick={() => abort.current?.abort()}
+                >
+                  Cancel export
+                </button>
+              </div>
+            )}
+            <button
+              className="replay-watch-again"
+              disabled={exporting}
+              onClick={again}
+            >
+              <RotateCcw size={17} />
+              Watch again
+            </button>
+          </section>
+        )}
+        <p className="replay-player-notice" role="status">
+          {notice}
+        </p>
       </div>
     </dialog>,
     document.body,

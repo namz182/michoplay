@@ -56,7 +56,7 @@ export function HomeQuickLinks({
           </small>
         </span>
       </button>
-      <button className="home-quick-card home-replay-link" onClick={() => onNavigate("Replay")}><span className="home-quick-art"><Repeat2 size={24}/></span><span><strong>Your Replay</strong><small>Your music. Your story.</small></span></button>
+
       {onSpotify && (
         <button
           className="home-quick-card home-spotify-link"
@@ -71,6 +71,17 @@ export function HomeQuickLinks({
           </span>
         </button>
       )}
+      <button
+        className="home-quick-card home-replay-link"
+        onClick={() => onNavigate("Replay")}
+      >
+        <span className="home-quick-art">
+          <Repeat2 size={24} />
+        </span>
+        <span>
+          <strong>Replay</strong>
+        </span>
+      </button>
     </div>
   );
 }

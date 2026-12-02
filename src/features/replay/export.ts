@@ -1,3 +1,4 @@
+import type { ReplayAudio } from "./audio";
 import { api } from "../../lib/api";
 import { drawStory } from "./render";
 import type { ArtworkMap } from "./render";
@@ -10,6 +11,7 @@ export async function loadArtwork(data: ReplaySnapshot): Promise<ArtworkMap> {
         ...data.recap.topTracks,
         ...data.recap.topArtists,
         ...data.recap.topAlbums,
+        ...(data.soundtrack ?? []),
       ].flatMap((item) => (item.artworkKey ? [item.artworkKey] : [])),
     ),
   ];
@@ -32,19 +34,27 @@ export async function loadArtwork(data: ReplaySnapshot): Promise<ArtworkMap> {
   );
   return images;
 }
-export function supportedVideoType() {
+export function supportedVideoType(withAudio = false) {
   if (
     typeof MediaRecorder === "undefined" ||
     !HTMLCanvasElement.prototype.captureStream
   )
     return null;
   return (
-    [
-      "video/mp4;codecs=avc1.42E01E",
-      "video/webm;codecs=vp8",
-      "video/webm",
-      "video/mp4",
-    ].find((type) => MediaRecorder.isTypeSupported(type)) ?? null
+    (withAudio
+      ? [
+          "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+          "video/webm;codecs=vp8,opus",
+          "video/webm",
+          "video/mp4",
+        ]
+      : [
+          "video/mp4;codecs=avc1.42E01E",
+          "video/webm;codecs=vp8",
+          "video/webm",
+          "video/mp4",
+        ]
+    ).find((type) => MediaRecorder.isTypeSupported(type)) ?? null
   );
 }
 export function exportCard(
@@ -66,7 +76,7 @@ export function exportCard(
     ),
   );
 }
-/** Silent, real-time portrait video. Never captures unrelated windows or microphone audio. */
+/** Real-time portrait video with the same local excerpts and fades as story playback. */
 export function exportVideo(
   data: ReplaySnapshot,
   stories: Story[],
@@ -74,8 +84,9 @@ export function exportVideo(
   signal: AbortSignal,
   onProgress: (value: number) => void,
   reduce = false,
+  audio?: ReplayAudio,
 ): Promise<Blob> {
-  const mimeType = supportedVideoType();
+  const mimeType = supportedVideoType(Boolean(audio));
   if (!mimeType)
     return Promise.reject(
       new Error(
@@ -96,6 +107,16 @@ export function exportVideo(
       new Error("Video capture is unavailable. Save a summary image instead."),
     );
   }
+  let mix: ReturnType<ReplayAudio["createMix"]> | undefined;
+  try {
+    if (audio) {
+      mix = audio.createMix(data, stories);
+      mix.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
+    }
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    return Promise.reject(error);
+  }
   return new Promise((resolve, reject) => {
     let recorder: MediaRecorder;
     try {
@@ -104,6 +125,7 @@ export function exportVideo(
         videoBitsPerSecond: 4_000_000,
       });
     } catch {
+      mix?.cleanup();
       stream.getTracks().forEach((track) => track.stop());
       reject(
         new Error("The video encoder couldn’t start. Try saving an image."),
@@ -120,6 +142,7 @@ export function exportVideo(
     function cleanup() {
       cancelAnimationFrame(frame);
       clearTimeout(timeout);
+      mix?.cleanup();
       stream.getTracks().forEach((track) => track.stop());
       signal.removeEventListener("abort", abort);
       document.removeEventListener("visibilitychange", visibility);
@@ -171,7 +194,19 @@ export function exportVideo(
           if (time < story.duration) break;
           time -= story.duration;
         }
-        drawStory(canvas, data, selected, time, images, reduce);
+        const index = Math.max(
+          0,
+          data.stories.findIndex((story) => story.id === selected.id),
+        );
+        drawStory(
+          canvas,
+          data,
+          selected,
+          time,
+          images,
+          reduce,
+          audio?.trackFor(data, selected, index),
+        );
         onProgress(elapsed / duration);
         lastPaint = now;
       }
@@ -183,6 +218,7 @@ export function exportVideo(
     }
     try {
       recorder.start(1_000);
+      mix?.start();
       frame = requestAnimationFrame(paint);
       timeout = window.setTimeout(
         () => fail(new Error("Video export took too long. Please try again.")),

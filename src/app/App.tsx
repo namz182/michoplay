@@ -4220,6 +4220,9 @@ export default function App() {
               <>
                 {page.section === "Replay" ? (
                   <ReplayScreen
+                    tracks={availableTracks}
+                    currentTrackId={player.currentTrackId}
+                    isPlaying={player.isPlaying}
                     onPlay={(id) => {
                       const track = trackMap.get(id);
                       if (track && !hiddenTrackSet.has(id)) playCollection(track, availableTracks);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -11,13 +11,16 @@ import {
   Headphones,
   LockKeyhole,
   Play,
+  Pause,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
   Trophy,
 } from "lucide-react";
-import { Cover } from "../../app/Artwork";
+import { ReplayAudio } from "./audio";
+import { takeReplayPlayback } from "./playbackHandoff";
+import { Cover, useArtwork } from "../../app/Artwork";
 import {
   availableStories,
   dateRange,
@@ -29,47 +32,22 @@ import {
   periodLabel,
   personality,
   snapshot,
+  localSoundtrack,
+  withLocalMetadata,
   storyRegistry,
 } from "./model";
 import { replayApi } from "./service";
 import { StoryPlayer } from "./StoryPlayer";
-import type { Period, Ranked, Recap, ReplaySnapshot } from "./types";
+import type {
+  Period,
+  Ranked,
+  Recap,
+  ReplaySnapshot,
+  ReplayTrack,
+  StoryId,
+} from "./types";
 import "./replay.css";
 
-function ReplayEmblem() {
-  return (
-    <svg className="replay-emblem" viewBox="0 0 500 500" aria-hidden="true">
-      <defs>
-        <linearGradient id="replay-petal" x2="1" y2="1">
-          <stop stopColor="#f5c6be" />
-          <stop offset=".55" stopColor="#f5eee8" />
-          <stop offset="1" stopColor="#d8eee4" />
-        </linearGradient>
-      </defs>
-      <g transform="translate(250 250)">
-        {Array.from({ length: 12 }, (_, i) => (
-          <ellipse
-            key={i}
-            cx="0"
-            cy="-108"
-            rx="47"
-            ry="116"
-            fill="url(#replay-petal)"
-            opacity={0.55 + i * 0.035}
-            transform={`rotate(${i * 30})`}
-          />
-        ))}
-        <circle r="69" fill="#1d1925" />
-        <circle r="19" fill="#f5c6be" />
-        <path
-          d="M-10 -5 L11 7 L-10 19 Z"
-          transform="translate(0 -7)"
-          fill="#1d1925"
-        />
-      </g>
-    </svg>
-  );
-}
 function RankList({
   title,
   items,
@@ -138,7 +116,13 @@ export function ReplayScreen({
   onPlay,
   onPlayTop,
   onSongs,
+  tracks,
+  currentTrackId,
+  isPlaying,
 }: {
+  tracks: ReplayTrack[];
+  currentTrackId: number | null;
+  isPlaying: boolean;
   onPlay: (id: number) => void;
   onPlayTop: (ids: number[]) => void;
   onSongs: () => void;
@@ -148,13 +132,20 @@ export function ReplayScreen({
       localDate(new Date(new Date().getFullYear(), 0, 1)),
     ),
     [until, setUntil] = useState(() => localDate(new Date()));
-  const [recap, setRecap] = useState<Recap | null>(null),
+  const [rawRecap, setRecap] = useState<Recap | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
-    [watch, setWatch] = useState<ReplaySnapshot | null>(null),
+    [watch, setWatch] = useState<{
+      data: ReplaySnapshot;
+      audio: ReplayAudio;
+    } | null>(null),
     [busy, setBusy] = useState(false),
     [confirmClear, setConfirmClear] = useState(false);
+  const recap = useMemo(
+    () => (rawRecap ? withLocalMetadata(rawRecap, tracks) : null),
+    [rawRecap, tracks],
+  );
   const revision = useRef(0),
     confirmDialog = useRef<HTMLDialogElement>(null);
   const refresh = useCallback(async () => {
@@ -227,6 +218,20 @@ export function ReplayScreen({
   const nextMilestone = milestones.find(
     (value) => value > (recap?.totalPlays ?? 0),
   );
+  const soundtrack = recap
+    ? localSoundtrack(recap, tracks, currentTrackId)
+    : tracks.slice(0, 5);
+  const bannerTrack =
+    (isPlaying
+      ? tracks.find((track) => track.id === currentTrackId)
+      : undefined) ?? soundtrack[0];
+  const bannerArtwork = useArtwork(bannerTrack?.artworkKey);
+  function openReplay(initialStory?: StoryId) {
+    if (!recap || !ready) return;
+    const data = { ...snapshot(recap, label), soundtrack, initialStory };
+    const audio = new ReplayAudio(0.75, takeReplayPlayback);
+    setWatch({ data, audio });
+  }
   async function tracking(enabled: boolean) {
     setBusy(true);
     setNotice("");
@@ -261,10 +266,9 @@ export function ReplayScreen({
     <div className="replay-page">
       <header className="replay-page-heading">
         <div>
-          <span className="replay-wordmark">
+          <h1 className="replay-wordmark">
             Replay<span>↻</span>
-          </span>
-          <h1>Your listening, coming full circle.</h1>
+          </h1>
         </div>
         <button
           className="replay-refresh"
@@ -325,45 +329,74 @@ export function ReplayScreen({
           <button onClick={() => void refresh()}>Try again</button>
         </div>
       )}
-      <section className="replay-hero" aria-busy={loading}>
+      <section
+        className={`replay-hero ${bannerArtwork ? "has-artwork" : ""}`}
+        aria-busy={loading}
+      >
+        {bannerArtwork && (
+          <img
+            className="replay-banner-background"
+            src={bannerArtwork}
+            alt=""
+          />
+        )}
+        <div className="replay-hero-aura" aria-hidden="true" />
         <div className="replay-hero-copy">
-          <span className="replay-period-label">
-            <span />
-            {label}
-          </span>
           <h2>
-            Every beat.
-            <br />A little more <em>you.</em>
+            Play it
+            <br />
+            back.
           </h2>
-          <p>
-            {recap?.totalListenedMs
-              ? "The familiar favorites. The unexpected finds. A soundtrack that could only be yours."
-              : "The story starts with what you love. Play your music, and watch your Replay take shape."}
-          </p>
-          <div className="replay-hero-actions">
-            <button
-              className="replay-button primary"
-              disabled={!ready}
-              onClick={() => recap && setWatch(snapshot(recap, label))}
-            >
-              <CirclePlay size={20} />
-              {loading ? "Updating your Replay…" : "Watch your Replay"}
+          <button
+            className="replay-button primary"
+            disabled={!ready}
+            onClick={() => openReplay()}
+          >
+            <CirclePlay size={20} />
+            {loading ? "Loading…" : "Watch your Replay"}
+          </button>
+          {!tracks.length && (
+            <button className="replay-browse" onClick={onSongs}>
+              Choose your music
+              <ArrowUpRight size={16} />
             </button>
-            {!recap?.totalListenedMs && (
-              <button className="replay-browse" onClick={onSongs}>
-                Find your first song
-                <ArrowUpRight size={16} />
-              </button>
-            )}
+          )}
+        </div>
+        {bannerTrack ? (
+          <div
+            className={`replay-banner-track ${isPlaying && bannerTrack.id === currentTrackId ? "is-playing" : ""}`}
+          >
+            <Cover
+              keys={[bannerTrack.artworkKey]}
+              className="replay-banner-art"
+            />
+            <div className="replay-banner-song">
+              <strong title={bannerTrack.title}>{bannerTrack.title}</strong>
+              <span>{bannerTrack.artist}</span>
+            </div>
+            <button
+              className="replay-banner-play"
+              aria-label={`${isPlaying && bannerTrack.id === currentTrackId ? "Pause" : "Play"} ${bannerTrack.title}`}
+              onClick={() => onPlay(bannerTrack.id)}
+            >
+              {isPlaying && bannerTrack.id === currentTrackId ? (
+                <Pause size={22} />
+              ) : (
+                <Play size={22} fill="currentColor" />
+              )}
+            </button>
+            <span className="replay-banner-equalizer" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
           </div>
-          <span className="replay-hero-caption">
-            {stories.length} stories available • Always growing with you
-          </span>
-        </div>
-        <div className="replay-hero-art">
-          <ReplayEmblem />
-          <span className="replay-art-note">Made of your music.</span>
-        </div>
+        ) : (
+          <div className="replay-banner-empty" aria-hidden="true">
+            <AudioLines size={100} />
+          </div>
+        )}
       </section>
       {!isTauri() && (
         <p className="replay-local-note">
@@ -389,22 +422,22 @@ export function ReplayScreen({
           {
             icon: Clock3,
             value: recap ? number(minutes(recap)) : "—",
-            label: "Minutes together",
+            label: "Minutes",
           },
           {
             icon: Headphones,
             value: recap ? number(recap.totalPlays) : "—",
-            label: "Songs played",
+            label: "Plays",
           },
           {
             icon: Disc3,
             value: recap ? number(recap.uniqueTracks) : "—",
-            label: "Different songs",
+            label: "Songs",
           },
           {
             icon: AudioLines,
             value: recap ? number(recap.uniqueArtists) : "—",
-            label: "Artists in your world",
+            label: "Artists",
           },
         ].map(({ icon: Icon, value, label }) => (
           <div key={label}>
@@ -418,8 +451,7 @@ export function ReplayScreen({
         <>
           <div className="replay-section-heading">
             <div>
-              <h2>The chapters of you.</h2>
-              <p>New stories open up as you keep listening.</p>
+              <h2>Stories</h2>
             </div>
             <span>
               {stories.length} / {storyRegistry.length}
@@ -437,12 +469,7 @@ export function ReplayScreen({
                   key={story.id}
                   className={`replay-chapter chapter-${story.id} ${unlocked ? "" : "locked"}`}
                   disabled={!unlocked || !ready}
-                  onClick={() =>
-                    setWatch({
-                      ...snapshot(recap, label),
-                      initialStory: story.id,
-                    })
-                  }
+                  onClick={() => openReplay(story.id)}
                 >
                   <span className="replay-chapter-icon">
                     {unlocked ? (
@@ -452,13 +479,13 @@ export function ReplayScreen({
                     )}
                   </span>
                   <strong>{story.title}</strong>
-                  <small>
-                    {unlocked
-                      ? story.subtitle
-                      : genreMissing
+                  {!unlocked && (
+                    <small>
+                      {genreMissing
                         ? "Add genre tags to your songs"
-                        : `Unlocks at ${number(story.minPlays)} plays`}
-                  </small>
+                        : `${number(story.minPlays)} plays to unlock`}
+                    </small>
+                  )}
                   {unlocked && <ChevronRight size={17} />}
                 </button>
               );
@@ -469,7 +496,6 @@ export function ReplayScreen({
               <Cover keys={recap.topTracks.map((track) => track.artworkKey)} />
               <div>
                 <h2>On Repeat</h2>
-                <p>Your current favorites, ready for another spin.</p>
               </div>
               <button
                 className="replay-button primary"
@@ -489,13 +515,13 @@ export function ReplayScreen({
           )}
           <div className="replay-rankings">
             <RankList
-              title="The songs that stayed."
+              title="Top songs"
               items={recap.topTracks}
               kind="track"
               onPlay={onPlay}
             />
             <RankList
-              title="Your inner circle."
+              title="Top artists"
               items={recap.topArtists}
               kind="artist"
               onPlay={onPlay}
@@ -506,7 +532,7 @@ export function ReplayScreen({
               <span className="replay-insight-icon">
                 <AudioLines size={22} />
               </span>
-              <h2>Your kind of rhythm.</h2>
+              <h2>Listening hours</h2>
               <div
                 className="replay-hour-chart"
                 role="img"
@@ -534,21 +560,16 @@ export function ReplayScreen({
               <p>
                 {recap.totalListenedMs ? (
                   <>
-                    You find your frequency around{" "}
-                    <strong>{favoriteHour(recap)}</strong>.
+                    Most listening at <strong>{favoriteHour(recap)}</strong>.
                   </>
                 ) : (
-                  "A song in the morning? A late-night album? Your rhythm will emerge."
+                  "Listening hours appear as you play music."
                 )}
               </p>
             </section>
             <section className="replay-milestone">
               <Trophy size={24} />
-              <h2>
-                Little by little.
-                <br />
-                Listen by listen.
-              </h2>
+              <h2>Milestones</h2>
               <strong>
                 {number(recap.longestStreak)} <span>day streak</span>
               </strong>
@@ -567,20 +588,20 @@ export function ReplayScreen({
               <small>
                 {recap.totalPlays >= 100
                   ? personality(recap).name
-                  : "Every play adds something to your story."}
+                  : "Keep listening to unlock milestones."}
               </small>
             </section>
           </div>
           {(recap.topAlbums.length > 0 || recap.topGenres.length > 0) && (
             <div className="replay-rankings">
               <RankList
-                title="Albums you lived in."
+                title="Top albums"
                 items={recap.topAlbums}
                 kind="album"
                 onPlay={onPlay}
               />
               <RankList
-                title="Your sound spectrum."
+                title="Genres"
                 items={recap.topGenres}
                 kind="genre"
                 onPlay={onPlay}
@@ -591,7 +612,7 @@ export function ReplayScreen({
             <Sparkles size={22} />
             <div>
               <strong>
-                {number(recap.discoveredTracks)} new songs in your world.
+                {number(recap.discoveredTracks)} songs discovered.
               </strong>
               <p>
                 First qualified listens in this period. A play counts after 30
@@ -605,7 +626,7 @@ export function ReplayScreen({
         <div>
           <ShieldCheck size={22} />
           <span>
-            <strong>Yours. And only yours.</strong>
+            <strong>Listening history</strong>
             <small>
               Listening history stays on this device. No account, no uploads.
               {recap?.firstListenedAt
@@ -636,7 +657,13 @@ export function ReplayScreen({
       <p role="status" className="replay-notice">
         {notice}
       </p>
-      {watch && <StoryPlayer data={watch} onClose={() => setWatch(null)} />}
+      {watch && (
+        <StoryPlayer
+          data={watch.data}
+          audio={watch.audio}
+          onClose={() => setWatch(null)}
+        />
+      )}
       {confirmClear && (
         <dialog
           ref={confirmDialog}

@@ -49,4 +49,13 @@ export type ReplaySnapshot = {
   label: string;
   stories: Story[];
   initialStory?: StoryId;
+  soundtrack?: ReplayTrack[];
+};
+
+export type ReplayTrack = {
+  id: number;
+  title: string;
+  artist: string;
+  artworkKey: string | null;
+  durationMs: number;
 };

@@ -6,6 +6,9 @@ import {
   localDate,
   personality,
   snapshot,
+  localSoundtrack,
+  withLocalMetadata,
+  cueForStory,
 } from "../src/features/replay/model.ts";
 const now = new Date(2026, 11, 2, 20, 30);
 const week = dateRange("week", "", "", now)!;
@@ -57,3 +60,60 @@ assert.equal(captured.stories.length, 9);
 console.log(
   "Replay date ranges, story unlocks, and personality checks passed.",
 );
+
+const localTracks = [
+  {
+    id: 42,
+    title: "Current local title",
+    artist: "Local artist",
+    artworkKey: "local-cover",
+    durationMs: 180000,
+  },
+  {
+    id: 7,
+    title: "Another song",
+    artist: "Other artist",
+    artworkKey: null,
+    durationMs: 60000,
+  },
+];
+const localRecap = {
+  ...rich,
+  topTracks: [
+    {
+      trackId: 42,
+      name: "Old title",
+      artist: "Old artist",
+      artworkKey: "old-cover",
+      plays: 25,
+      listenedMs: 900000,
+    },
+  ],
+  topArtists: [],
+};
+const hydrated = withLocalMetadata(localRecap, localTracks);
+assert.equal(hydrated.topTracks[0].name, "Current local title");
+assert.equal(hydrated.topTracks[0].artworkKey, "local-cover");
+assert.equal(localRecap.topTracks[0].name, "Old title");
+const soundtrack = localSoundtrack(localRecap, localTracks, 7);
+assert.deepEqual(
+  soundtrack.map((track) => track.id),
+  [42, 7],
+);
+const movie = { ...snapshot(hydrated, "This year"), soundtrack };
+assert.equal(
+  cueForStory(
+    movie,
+    movie.stories.find((story) => story.id === "tracks")!,
+    2,
+  )?.id,
+  42,
+);
+assert.deepEqual(
+  localSoundtrack(
+    { ...empty, topTracks: [{ ...localRecap.topTracks[0], trackId: 999 }] },
+    localTracks,
+  ).map((track) => track.id),
+  [42, 7],
+);
+console.log("Replay local metadata and soundtrack selection checks passed.");

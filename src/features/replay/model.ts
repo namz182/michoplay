@@ -1,4 +1,10 @@
-import type { Period, Recap, ReplaySnapshot, Story } from "./types";
+import type {
+  Period,
+  Recap,
+  ReplaySnapshot,
+  ReplayTrack,
+  Story,
+} from "./types";
 export const number = (value: number) =>
   new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value);
 export const minutes = (recap: Recap) =>
@@ -6,14 +12,14 @@ export const minutes = (recap: Recap) =>
 export const storyRegistry: Story[] = [
   {
     id: "intro",
-    title: "Your journey",
+    title: "Replay",
     subtitle: "A little music. A lot of you.",
     minPlays: 0,
     duration: 6_000,
   },
   {
     id: "minutes",
-    title: "Time well spent",
+    title: "Listening time",
     subtitle: "Every minute has a melody.",
     minPlays: 0,
     duration: 6_000,
@@ -27,42 +33,42 @@ export const storyRegistry: Story[] = [
   },
   {
     id: "artists",
-    title: "Your inner circle",
+    title: "Top artists",
     subtitle: "The artists in your orbit.",
     minPlays: 25,
     duration: 7_000,
   },
   {
     id: "genres",
-    title: "No single frequency",
+    title: "Genres",
     subtitle: "The colors of your listening.",
     minPlays: 25,
     duration: 7_000,
   },
   {
     id: "habits",
-    title: "Your rhythm",
+    title: "Listening habits",
     subtitle: "There’s a pattern to the good days.",
     minPlays: 50,
     duration: 7_000,
   },
   {
     id: "personality",
-    title: "Sounds like you",
+    title: "Personality",
     subtitle: "Your listening personality.",
     minPlays: 100,
     duration: 7_000,
   },
   {
     id: "milestones",
-    title: "Making waves",
+    title: "Milestones",
     subtitle: "Small plays. Lasting echoes.",
     minPlays: 1,
     duration: 6_000,
   },
   {
     id: "summary",
-    title: "Keep the feeling",
+    title: "Summary",
     subtitle: "Your music, in one frame.",
     minPlays: 0,
     duration: 7_000,
@@ -195,5 +201,75 @@ export function emptyRecap(start: number, end: number): Recap {
     topGenres: [],
     activity: [],
     hours: Array(24).fill(0),
+  };
+}
+
+export function localSoundtrack(
+  recap: Recap,
+  tracks: ReplayTrack[],
+  currentId?: number | null,
+) {
+  const byId = new Map(tracks.map((track) => [track.id, track]));
+  const ranked = recap.topTracks.flatMap((item) =>
+    item.trackId !== null && byId.has(item.trackId)
+      ? [byId.get(item.trackId)!]
+      : [],
+  );
+  const artists = recap.topArtists.flatMap((item) => {
+    const match = tracks.find((track) => track.artist === item.name);
+    return match ? [match] : [];
+  });
+  const current =
+    currentId == null ? [] : byId.has(currentId) ? [byId.get(currentId)!] : [];
+  return [
+    ...new Map(
+      [...ranked, ...artists, ...current, ...tracks.slice(0, 5)].map(
+        (track) => [track.id, track],
+      ),
+    ).values(),
+  ].slice(0, 5);
+}
+
+export function cueForStory(
+  data: ReplaySnapshot,
+  story: Story,
+  index: number,
+  tracks = data.soundtrack ?? [],
+): ReplayTrack | undefined {
+  if (!tracks.length) return undefined;
+  if (story.id === "tracks" || story.id === "summary")
+    return (
+      tracks.find((track) => track.id === data.recap.topTracks[0]?.trackId) ??
+      tracks[0]
+    );
+  if (story.id === "artists")
+    return (
+      tracks.find((track) => track.artist === data.recap.topArtists[0]?.name) ??
+      tracks[0]
+    );
+  return tracks[index % tracks.length];
+}
+
+export function withLocalMetadata(recap: Recap, tracks: ReplayTrack[]): Recap {
+  const byId = new Map(tracks.map((track) => [track.id, track]));
+  return {
+    ...recap,
+    topTracks: recap.topTracks.map((item) => {
+      const local = item.trackId === null ? undefined : byId.get(item.trackId);
+      return local
+        ? {
+            ...item,
+            name: local.title,
+            artist: local.artist,
+            artworkKey: local.artworkKey,
+          }
+        : item;
+    }),
+    topArtists: recap.topArtists.map((item) => ({
+      ...item,
+      artworkKey:
+        tracks.find((track) => track.artist === item.name)?.artworkKey ??
+        item.artworkKey,
+    })),
   };
 }
