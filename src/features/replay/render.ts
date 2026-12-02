@@ -8,24 +8,22 @@ import {
 } from "./model";
 import type { ReplaySnapshot, ReplayTrack, Story, StoryId } from "./types";
 export type ArtworkMap = Map<string, HTMLImageElement>;
+export const REPLAY_LOGO_KEY = "__michoplay-replay-brand-logo";
 export const palette = {
-  ink: "#090b18",
-  cream: "#fff8f7",
-  blush: "#ff94c9",
-  mint: "#a6ffd8",
-  violet: "#ae8bff",
-  peach: "#ffad89",
-  cyan: "#63ddff",
+  ink: "#09090b",
+  cream: "#f5eee8",
+  blush: "#f5c6be",
+  mint: "#d8eee4",
 };
 const accents: Record<StoryId, string> = {
-  intro: palette.violet,
+  intro: palette.blush,
   minutes: palette.blush,
   tracks: palette.mint,
-  artists: palette.cyan,
+  artists: palette.mint,
   genres: palette.mint,
-  habits: palette.violet,
+  habits: palette.blush,
   personality: palette.blush,
-  milestones: palette.peach,
+  milestones: palette.blush,
   summary: palette.mint,
 };
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
@@ -153,9 +151,9 @@ function art(
     );
   } else {
     const gradient = c.createLinearGradient(x, y, x + size, y + size);
-    gradient.addColorStop(0, "#53368e");
-    gradient.addColorStop(0.6, "#173545");
-    gradient.addColorStop(1, "#3b254d");
+    gradient.addColorStop(0, "#f5c6be");
+    gradient.addColorStop(0.55, "#f5eee8");
+    gradient.addColorStop(1, "#d8eee4");
     c.fillStyle = gradient;
     c.fillRect(x, y, size, size);
     c.strokeStyle = "#ffffff66";
@@ -177,8 +175,8 @@ function glow(c: CanvasRenderingContext2D, time: number, accent: string) {
   c.fillRect(0, 0, 540, 960);
   const haze = c.createRadialGradient(430, 250, 0, 430, 250, 540);
   haze.addColorStop(0, accent + "25");
-  haze.addColorStop(0.5, "#34204b33");
-  haze.addColorStop(1, "#090b1800");
+  haze.addColorStop(0.5, "#f5c6be18");
+  haze.addColorStop(1, "#09090b00");
   c.fillStyle = haze;
   c.fillRect(0, 0, 540, 960);
   c.save();
@@ -187,7 +185,7 @@ function glow(c: CanvasRenderingContext2D, time: number, accent: string) {
     c.save();
     c.translate(270, side ? 1000 : -80);
     c.rotate(-0.3 + Math.sin(time * 0.16 + side) * 0.1);
-    const colors = [palette.violet, palette.cyan, palette.mint, palette.blush];
+    const colors = [palette.blush, palette.mint, palette.cream];
     for (let i = 0; i < 9; i++) {
       c.beginPath();
       c.ellipse(
@@ -220,7 +218,7 @@ function gradientNumber(
   const gradient = c.createLinearGradient(42, y - size, 440, y + 20);
   gradient.addColorStop(0, palette.cream);
   gradient.addColorStop(0.5, accent);
-  gradient.addColorStop(1, palette.cyan);
+  gradient.addColorStop(1, palette.mint);
   font(c, size, 900);
   while (size > 38 && c.measureText(value).width > 456) font(c, --size, 900);
   c.fillStyle = gradient;
@@ -235,14 +233,14 @@ function nowPlaying(
   if (!cue) return;
   c.save();
   const gradient = c.createLinearGradient(0, 780, 0, 960);
-  gradient.addColorStop(0, "#090b1800");
-  gradient.addColorStop(0.3, "#090b18d9");
-  gradient.addColorStop(1, "#090b18");
+  gradient.addColorStop(0, "#09090b00");
+  gradient.addColorStop(0.3, "#09090bd9");
+  gradient.addColorStop(1, "#09090b");
   c.fillStyle = gradient;
   c.fillRect(0, 780, 540, 180);
   art(c, images, cue.artworkKey, 42, 836, 65);
   const used = block(c, cue.title, 124, 842, 20, palette.cream, 337, 3, 750);
-  text(c, cue.artist, 124, 842 + used + 8, 15, "#c7c3db", 500, 337);
+  text(c, cue.artist, 124, 842 + used + 8, 15, "#e8e1dc", 500, 337);
   for (let i = 0; i < 4; i++) {
     const height = 7 + (Math.sin(time * 5 + i * 1.4) + 1) * 7;
     c.fillStyle = palette.mint;
@@ -302,13 +300,14 @@ export function drawStory(
   c.save();
   c.scale(canvas.width / 540, canvas.height / 960);
   glow(c, drift, accent);
-  // The only persistent brand is a small mark; controls and stories provide their own context.
-  c.save();
-  c.globalAlpha = 0.8;
-  c.fillStyle = palette.cream;
-  for (let i = 0; i < 5; i++)
-    c.fillRect(249 + i * 8, 85 - (i % 3) * 4, 3, 13 + (i % 3) * 8);
-  c.restore();
+  // Carry MichoPlay's real app logo and wordmark into previews and exports.
+  if (images.has(REPLAY_LOGO_KEY)) art(c, images, REPLAY_LOGO_KEY, 42, 42, 42);
+  else {
+    c.fillStyle = palette.mint;
+    for (let i = 0; i < 5; i++)
+      c.fillRect(49 + i * 5, 57 - (i % 3) * 3, 2, 8 + (i % 3) * 5);
+  }
+  text(c, "MichoPlay", 96, 72, 20, palette.cream, 750, 200);
   switch (story.id) {
     case "intro": {
       if (cue?.artworkKey) {
@@ -375,7 +374,7 @@ export function drawStory(
         42,
         638,
         23,
-        "#ded8ed",
+        "#e8e1dc",
         500,
       );
       c.save();
@@ -479,13 +478,13 @@ export function drawStory(
           408,
           y,
           14,
-          "#d6cee9",
+          "#e8e1dc",
           500,
           90,
         );
         const gradient = c.createLinearGradient(42, y, 498, y);
         gradient.addColorStop(0, i % 2 ? palette.blush : accent);
-        gradient.addColorStop(1, palette.violet);
+        gradient.addColorStop(1, palette.blush);
         c.fillStyle = gradient;
         c.shadowBlur = 10;
         c.shadowColor = accent;
@@ -552,7 +551,7 @@ export function drawStory(
       flower(c, 270, 390, 98, p.shape, -drift * 0.1, palette.ink);
       flower(c, 270, 390, 38, p.shape, drift * 0.15, palette.mint);
       const used = block(c, p.name, 42, 638, 47, palette.cream, 456, 2);
-      block(c, p.description, 42, 638 + used + 30, 21, "#dcd5ed", 456, 2, 500);
+      block(c, p.description, 42, 638 + used + 30, 21, "#e8e1dc", 456, 2, 500);
       break;
     }
     case "milestones": {
@@ -589,7 +588,7 @@ export function drawStory(
     }
     case "summary": {
       text(c, "My Replay.", 42, 228, 64);
-      text(c, data.label, 42, 272, 19, "#d3cae2", 500);
+      text(c, data.label, 42, 272, 19, "#e8e1dc", 500);
       [
         [number(minutes(r)), "minutes"],
         [number(r.uniqueTracks), "songs"],
@@ -599,13 +598,13 @@ export function drawStory(
         const x = 42 + (i % 2) * 245,
           y = 392 + Math.floor(i / 2) * 138;
         text(c, value, x, y, 58, i % 2 ? palette.cream : accent, 900, 210);
-        text(c, label, x, y + 37, 19, "#d4cfe3", 500);
+        text(c, label, x, y + 37, 19, "#e8e1dc", 500);
       });
       const top = r.topTracks[0];
       if (top) {
         art(c, images, top.artworkKey, 42, 644, 98);
         block(c, top.name, 163, 674, 27, palette.cream, 331, 2);
-        text(c, top.artist, 163, 738, 17, "#d7cee8", 500, 331);
+        text(c, top.artist, 163, 738, 17, "#e8e1dc", 500, 331);
       } else text(c, "Your next favorite is waiting.", 42, 692, 27);
       break;
     }

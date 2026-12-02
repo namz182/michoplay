@@ -4,15 +4,12 @@ import { listen } from "@tauri-apps/api/event";
 import {
   ArrowUpRight,
   AudioLines,
-  ChevronRight,
   CirclePlay,
   Clock3,
   Disc3,
   Headphones,
-  LockKeyhole,
   Play,
   Pause,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -22,7 +19,6 @@ import { ReplayAudio } from "./audio";
 import { takeReplayPlayback } from "./playbackHandoff";
 import { Cover, useArtwork } from "../../app/Artwork";
 import {
-  availableStories,
   dateRange,
   favoriteHour,
   localDate,
@@ -34,7 +30,6 @@ import {
   snapshot,
   localSoundtrack,
   withLocalMetadata,
-  storyRegistry,
 } from "./model";
 import { replayApi } from "./service";
 import { StoryPlayer } from "./StoryPlayer";
@@ -44,9 +39,10 @@ import type {
   Recap,
   ReplaySnapshot,
   ReplayTrack,
-  StoryId,
 } from "./types";
 import "./replay.css";
+
+const replayFlowerColors = ["#f5c6be", "#f5eee8", "#d8eee4"] as const;
 
 function RankList({
   title,
@@ -213,8 +209,7 @@ export function ReplayScreen({
     return () => before?.focus();
   }, [confirmClear]);
   const label = periodLabel(period, from, until),
-    ready = recap && !loading && !error,
-    stories = recap ? availableStories(recap) : [];
+    ready = recap && !loading && !error;
   const nextMilestone = milestones.find(
     (value) => value > (recap?.totalPlays ?? 0),
   );
@@ -226,9 +221,9 @@ export function ReplayScreen({
       ? tracks.find((track) => track.id === currentTrackId)
       : undefined) ?? soundtrack[0];
   const bannerArtwork = useArtwork(bannerTrack?.artworkKey);
-  function openReplay(initialStory?: StoryId) {
+  function openReplay() {
     if (!recap || !ready) return;
-    const data = { ...snapshot(recap, label), soundtrack, initialStory };
+    const data = { ...snapshot(recap, label), soundtrack };
     const audio = new ReplayAudio(0.75, takeReplayPlayback);
     setWatch({ data, audio });
   }
@@ -264,21 +259,6 @@ export function ReplayScreen({
   }
   return (
     <div className="replay-page">
-      <header className="replay-page-heading">
-        <div>
-          <h1 className="replay-wordmark">
-            Replay<span>↻</span>
-          </h1>
-        </div>
-        <button
-          className="replay-refresh"
-          disabled={loading || busy}
-          onClick={() => void refresh()}
-          aria-label="Refresh Replay"
-        >
-          <RefreshCw size={18} />
-        </button>
-      </header>
       <div className="replay-periods" role="group" aria-label="Replay period">
         {(["week", "month", "year", "all", "custom"] as Period[]).map(
           (value) => (
@@ -340,7 +320,26 @@ export function ReplayScreen({
             alt=""
           />
         )}
-        <div className="replay-hero-aura" aria-hidden="true" />
+        <svg
+          className="replay-flower-art"
+          viewBox="0 0 500 500"
+          aria-hidden="true"
+        >
+          <g transform="translate(250 250)">
+            {Array.from({ length: 8 }, (_, index) => (
+              <path
+                key={index}
+                d="M0 0C-43-47-48-119 0-214 48-119 43-47 0 0Z"
+                transform={`rotate(${index * 45})`}
+                fill="none"
+                stroke={replayFlowerColors[index % replayFlowerColors.length]}
+                strokeWidth="2"
+              />
+            ))}
+            <circle r="26" fill="none" stroke="#f5c6be" strokeWidth="2" />
+            <circle r="8" fill="#d8eee4" />
+          </g>
+        </svg>
         <div className="replay-hero-copy">
           <h2>
             Play it
@@ -449,48 +448,6 @@ export function ReplayScreen({
       </section>
       {recap && (
         <>
-          <div className="replay-section-heading">
-            <div>
-              <h2>Stories</h2>
-            </div>
-            <span>
-              {stories.length} / {storyRegistry.length}
-            </span>
-          </div>
-          <div className="replay-chapters">
-            {storyRegistry.map((story, i) => {
-              const unlocked = stories.some((item) => item.id === story.id);
-              const genreMissing =
-                story.id === "genres" &&
-                recap.totalPlays >= story.minPlays &&
-                !recap.topGenres.length;
-              return (
-                <button
-                  key={story.id}
-                  className={`replay-chapter chapter-${story.id} ${unlocked ? "" : "locked"}`}
-                  disabled={!unlocked || !ready}
-                  onClick={() => openReplay(story.id)}
-                >
-                  <span className="replay-chapter-icon">
-                    {unlocked ? (
-                      <span>{String(i + 1).padStart(2, "0")}</span>
-                    ) : (
-                      <LockKeyhole size={18} />
-                    )}
-                  </span>
-                  <strong>{story.title}</strong>
-                  {!unlocked && (
-                    <small>
-                      {genreMissing
-                        ? "Add genre tags to your songs"
-                        : `${number(story.minPlays)} plays to unlock`}
-                    </small>
-                  )}
-                  {unlocked && <ChevronRight size={17} />}
-                </button>
-              );
-            })}
-          </div>
           {recap.topTracks.length > 0 && (
             <section className="replay-on-repeat">
               <Cover keys={recap.topTracks.map((track) => track.artworkKey)} />
@@ -588,7 +545,7 @@ export function ReplayScreen({
               <small>
                 {recap.totalPlays >= 100
                   ? personality(recap).name
-                  : "Keep listening to unlock milestones."}
+                  : "Your next listening milestone is ahead."}
               </small>
             </section>
           </div>

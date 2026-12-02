@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-  availableStories,
   dateRange,
   emptyRecap,
   localDate,
@@ -25,10 +24,7 @@ assert.equal(
   new Date(2026, 0, 1).getTime(),
 );
 const empty = emptyRecap(0, 1);
-assert.deepEqual(
-  availableStories(empty).map((s) => s.id),
-  ["intro", "minutes", "summary"],
-);
+assert.equal(snapshot(empty, "All time").stories.length, 9);
 const rich = {
   ...empty,
   totalPlays: 100,
@@ -45,7 +41,7 @@ const rich = {
     },
   ],
 };
-assert.equal(availableStories(rich).length, 9);
+assert.equal(snapshot(rich, "This year").stories.length, 9);
 assert.equal(personality(rich).name, "The explorer");
 assert.equal(
   personality({
@@ -58,7 +54,7 @@ const captured = snapshot(rich, "This year");
 assert.equal(captured.label, "This year");
 assert.equal(captured.stories.length, 9);
 console.log(
-  "Replay date ranges, story unlocks, and personality checks passed.",
+  "Replay date ranges, full story sequence, and personality checks passed.",
 );
 
 const localTracks = [

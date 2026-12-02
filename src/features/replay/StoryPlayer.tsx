@@ -27,6 +27,7 @@ import type { ReplaySnapshot } from "./types";
 import type { ReplayAudio } from "./audio";
 import { minutes, number } from "./model";
 import { useReducedMotion } from "./useReducedMotion";
+import { ReplayBrand } from "./ReplayBrand";
 
 export function StoryPlayer({
   data,
@@ -47,12 +48,7 @@ export function StoryPlayer({
     hold = useRef<{ x: number; y: number; time: number } | null>(null),
     disposeTimer = useRef(0),
     firstExport = useRef<HTMLButtonElement>(null);
-  const [index, setIndex] = useState(() =>
-      Math.max(
-        0,
-        data.stories.findIndex((story) => story.id === data.initialStory),
-      ),
-    ),
+  const [index, setIndex] = useState(0),
     [paused, setPaused] = useState(false),
     [muted, setMuted] = useState(false),
     [holding, setHolding] = useState(false),
@@ -403,7 +399,7 @@ export function StoryPlayer({
               <X size={20} />
             </button>
             <h1>
-              Replay<span>↻</span>
+              <ReplayBrand />
             </h1>
             <div className="replay-finale-stats">
               <div>

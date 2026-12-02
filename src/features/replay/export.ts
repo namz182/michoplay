@@ -1,6 +1,6 @@
 import type { ReplayAudio } from "./audio";
 import { api } from "../../lib/api";
-import { drawStory } from "./render";
+import { drawStory, REPLAY_LOGO_KEY } from "./render";
 import type { ArtworkMap } from "./render";
 import type { ReplaySnapshot, Story } from "./types";
 
@@ -16,6 +16,14 @@ export async function loadArtwork(data: ReplaySnapshot): Promise<ArtworkMap> {
     ),
   ];
   const images: ArtworkMap = new Map();
+  const logo = new Image();
+  logo.src = "/michoplay-logo.svg";
+  try {
+    await logo.decode();
+    images.set(REPLAY_LOGO_KEY, logo);
+  } catch {
+    // The wordmark and a vector fallback remain visible if the public logo is unavailable.
+  }
   await Promise.allSettled(
     keys.map(async (key) => {
       let timer = 0;

@@ -40,15 +40,12 @@ export type StoryId =
 export type Story = {
   id: StoryId;
   title: string;
-  subtitle: string;
-  minPlays: number;
   duration: number;
 };
 export type ReplaySnapshot = {
   recap: Recap;
   label: string;
   stories: Story[];
-  initialStory?: StoryId;
   soundtrack?: ReplayTrack[];
 };
 

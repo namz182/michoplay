@@ -78,4 +78,4 @@
 
 ## Replay implementation — 2026-12-02
 
-The native session ledger, time-filtered analytics, permanent Replay entry, nine progressive story templates, local privacy controls, and portrait video/PNG export with optional local music are implemented. TypeScript, ledger/model tests, native Rust tests, and Chromium interaction/export checks are available. TASK-027 remains open for supported-platform playback, Android lifecycle, and WebView/native-save acceptance. See [REPLAY.md](REPLAY.md). No production build or packaging was requested.
+The native session ledger, time-filtered analytics, permanent Replay entry, complete nine-scene sequence, local privacy controls, and portrait video/PNG export with optional local music are implemented. TypeScript, ledger/model tests, native Rust tests, and Chromium interaction/export checks are available. TASK-027 remains open for supported-platform playback, Android lifecycle, and WebView/native-save acceptance. See [REPLAY.md](REPLAY.md). No production build or packaging was requested.

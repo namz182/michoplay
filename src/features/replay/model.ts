@@ -9,78 +9,53 @@ export const number = (value: number) =>
   new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value);
 export const minutes = (recap: Recap) =>
   Math.floor(recap.totalListenedMs / 60_000);
-export const storyRegistry: Story[] = [
+export const replaySequence: Story[] = [
   {
     id: "intro",
     title: "Replay",
-    subtitle: "A little music. A lot of you.",
-    minPlays: 0,
     duration: 6_000,
   },
   {
     id: "minutes",
     title: "Listening time",
-    subtitle: "Every minute has a melody.",
-    minPlays: 0,
     duration: 6_000,
   },
   {
     id: "tracks",
     title: "On repeat",
-    subtitle: "The songs you keep coming back to.",
-    minPlays: 10,
     duration: 7_000,
   },
   {
     id: "artists",
     title: "Top artists",
-    subtitle: "The artists in your orbit.",
-    minPlays: 25,
     duration: 7_000,
   },
   {
     id: "genres",
     title: "Genres",
-    subtitle: "The colors of your listening.",
-    minPlays: 25,
     duration: 7_000,
   },
   {
     id: "habits",
     title: "Listening habits",
-    subtitle: "There’s a pattern to the good days.",
-    minPlays: 50,
     duration: 7_000,
   },
   {
     id: "personality",
     title: "Personality",
-    subtitle: "Your listening personality.",
-    minPlays: 100,
     duration: 7_000,
   },
   {
     id: "milestones",
     title: "Milestones",
-    subtitle: "Small plays. Lasting echoes.",
-    minPlays: 1,
     duration: 6_000,
   },
   {
     id: "summary",
     title: "Summary",
-    subtitle: "Your music, in one frame.",
-    minPlays: 0,
     duration: 7_000,
   },
 ];
-export function availableStories(recap: Recap) {
-  return storyRegistry.filter(
-    (story) =>
-      recap.totalPlays >= story.minPlays &&
-      (story.id !== "genres" || recap.topGenres.length > 0),
-  );
-}
 export function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
@@ -179,7 +154,7 @@ export const milestones = [
   1, 10, 25, 50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000,
 ];
 export function snapshot(recap: Recap, label: string): ReplaySnapshot {
-  return { recap, label, stories: availableStories(recap) };
+  return { recap, label, stories: replaySequence };
 }
 export function emptyRecap(start: number, end: number): Recap {
   return {
