@@ -51,7 +51,7 @@ export class ReplayAudio {
     return (this.preparation ??= this.load(tracks));
   }
   private async load(tracks: ReplayTrack[]) {
-    const deadline = Date.now() + 12_000;
+    const deadline = Date.now() + 90_000;
     // The main player and any individual file must not hold the loading screen open.
     try {
       await withReplayTimeout<unknown>(this.handoff ?? Promise.resolve(), 2000, "The main player did not respond in time.");
@@ -73,7 +73,7 @@ export class ReplayAudio {
         }
         const track = queue.shift()!;
         try {
-          const base64 = await withReplayTimeout(replayApi.excerpt(track.id), Math.min(5000, remaining), "This song took too long to prepare.");
+          const base64 = await withReplayTimeout(replayApi.excerpt(track.id), Math.min(30_000, remaining), "This song took too long to prepare.");
           if (this.disposed) return;
           const binary = atob(base64);
           const bytes = new Uint8Array(binary.length);
@@ -81,6 +81,7 @@ export class ReplayAudio {
           const buffer = decodeReplayPcm(this.context!, bytes.buffer);
           if (!this.disposed && buffer.duration > 0.05) {
             this.buffers.set(track.id, buffer);
+            this.failure = null;
             this.tracks = tracks.filter(item => this.buffers.has(item.id));
             this.status = "Your music is ready";
             this.publish();

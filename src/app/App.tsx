@@ -3553,8 +3553,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   function chooseSearchResult(result: GlobalSearchResult) {
     rememberSearch(search || result.title);
     if (result.trackId !== undefined) {
-      if (isAndroid) setSearch("");
-      setSearchOpen(!isAndroid);
+      setSearchOpen(true);
       if (result.trackId === player.currentTrackId && playbackSource === sourceId("search")) void run(api.toggle);
       else void run(() => startSource([result.trackId!], result.trackId!, sourceId("search")));
     } else if (result.page) {
@@ -3754,11 +3753,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   key={`${result.type}-${result.title}-${result.subtitle}`}
                   result={result}
                   onClick={() => chooseSearchResult(result)}
-                  onMenu={
-                    result.type === "Song"
-                      ? (event) => openSearchResultMenu(result, event)
-                      : undefined
-                  }
+                  onMenu={result.type === "Song" ? (event) => openSearchResultMenu(result, event) : undefined}
                   isPlaying={
                     playbackSource === sourceId("search") && result.trackId === player.currentTrackId && player.isPlaying
                   }
@@ -3768,12 +3763,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             </section>
           ) : null;
         })
-      ) : (
-        <div className="global-search-empty">
-          <strong>No matches in your library for “{search}”</strong>
-          <span>Try a song, artist, album, folder, or playlist name.</span>
-        </div>
-      )}
+      ) : null}
     </>
   ) : recentSearchResults.length ? (
     <section className="global-search-group">
