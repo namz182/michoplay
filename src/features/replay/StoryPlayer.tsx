@@ -30,7 +30,6 @@ import type { ReplaySnapshot, StoryId } from "./types";
 import type { ReplayAudio } from "./audio";
 import { minutes, number } from "./model";
 import { useReducedMotion } from "./useReducedMotion";
-import { ReplayBrand } from "./ReplayBrand";
 import { ReplayLoadingScreen } from "./ReplayLoadingScreen";
 import "./replay.css";
 const ReplayShareSheet = lazy(() => import("./ReplayShareSheet"));
@@ -483,21 +482,9 @@ export function StoryPlayer({
           </nav>
         </div>
         {finished && (
+          <div className="replay-finale-stack">
+          <div className="replay-finale-brand"><img src="/michoplay-logo.svg" alt="" /><span>MichoPlay</span></div>
           <section className="replay-finale" aria-label="Save your Replay">
-            <button
-              className="replay-finale-close"
-              aria-label="Back to stories"
-              onClick={() => {
-                elapsed.current = 0;
-                previousTime.current = 0;
-                setFinished(false);
-              }}
-            >
-              <X size={20} />
-            </button>
-            <h1>
-              <ReplayBrand />
-            </h1>
             <div className="replay-finale-stats">
               <div>
                 <strong>{number(minutes(data.recap))}</strong>
@@ -591,6 +578,7 @@ export function StoryPlayer({
               Watch again
             </button>
           </section>
+          </div>
         )}
         {ready && audio.available.length > 0 && audio.context?.state !== "running" && (
           <button className="replay-button replay-start-music" onClick={async () => {
@@ -602,9 +590,10 @@ export function StoryPlayer({
             } catch { setNotice("Tap Start music again to enable audio."); }
           }}><Volume2 size={18} />Start music</button>
         )}
-        <p className="replay-player-notice" role="status">
-          {notice}
-        </p>
+        {notice && <div className="replay-player-notice" role="status">
+          <span>{notice}</span>
+          <button aria-label="Dismiss message" onClick={() => setNotice("")}><X size={16} /></button>
+        </div>}
       </div>
       {shareOpen && dialog.current && <Suspense fallback={<div className="replay-share-opening" role="status">Opening sharing…</div>}>
         <ReplayShareSheet data={data} story={finished ? data.stories.find(item => item.id === "summary") ?? story : story}

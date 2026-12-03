@@ -150,8 +150,10 @@ export function exportVideo(
     let timeout = 0;
     let settled = false;
     let lastPaint = -Infinity;
+    let activeElapsed = 0;
+    let started = performance.now();
+    let hiddenAt = 0;
     const duration = stories.reduce((sum, story) => sum + story.duration, 0);
-    const started = performance.now();
     function cleanup() {
       cancelAnimationFrame(frame);
       clearTimeout(timeout);
@@ -171,12 +173,24 @@ export function exportVideo(
       fail(new DOMException("Export cancelled", "AbortError"));
     }
     function visibility() {
-      if (document.hidden)
-        fail(
-          new Error(
-            "Export stopped when MichoPlay went into the background. Keep Replay open and try again.",
-          ),
+      if (document.hidden) {
+        if (recorder.state === "recording") recorder.pause();
+        activeElapsed += performance.now() - started;
+        hiddenAt = performance.now();
+        cancelAnimationFrame(frame);
+        clearTimeout(timeout);
+        return;
+      }
+      if (hiddenAt) {
+        started = performance.now();
+        hiddenAt = 0;
+        if (recorder.state === "paused") recorder.resume();
+        frame = requestAnimationFrame(paint);
+        timeout = window.setTimeout(
+          () => fail(new Error("Video export took too long. Please try again.")),
+          Math.max(1000, duration + 20_000 - activeElapsed),
         );
+      }
     }
     signal.addEventListener("abort", abort, { once: true });
     document.addEventListener("visibilitychange", visibility);
@@ -198,7 +212,7 @@ export function exportVideo(
     };
     function paint(now: number) {
       if (settled) return;
-      const elapsed = Math.min(duration, now - started);
+      const elapsed = Math.min(duration, activeElapsed + now - started);
       if (now - lastPaint >= 1000 / 30) {
         let time = Math.min(elapsed, duration - 1);
         let selected = stories[stories.length - 1];

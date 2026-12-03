@@ -18,7 +18,17 @@ export async function saveReplay(blob: Blob, extension: string) {
   if (isTauri()) {
     const dataBase64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(",")[1]);
+      reader.onload = () => {
+        const dataUrl = String(reader.result);
+        // MediaRecorder MIME types may include comma-separated codecs before
+        // the actual data URL separator, so split at the final comma.
+        const separator = dataUrl.lastIndexOf(",");
+        if (separator < 0) {
+          reject(new Error("Replay could not be prepared."));
+          return;
+        }
+        resolve(dataUrl.slice(separator + 1));
+      };
       reader.onerror = () => reject(new Error("Replay could not be prepared."));
       reader.readAsDataURL(blob);
     });
