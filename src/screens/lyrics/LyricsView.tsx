@@ -1,22 +1,57 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, Search, X } from "lucide-react";
+import { Columns2, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, Rows3, Search, Zap, X } from "lucide-react";
 import { Cover } from "../../app/Artwork";
 import { api, type LyricsData, type LyricsSearchResult, type Track } from "../../lib/api";
 
-type Line = { timeMs: number; text: string };
+type LyricWord = { text: string; startMs: number; endMs: number };
+type Line = { timeMs: number; endMs: number; text: string; words: LyricWord[]; speaker?: string };
+type LyricsMode = "scroll" | "alternating" | "kinetic";
+
+function timestampMs(minutes: string, seconds: string, fraction?: string) {
+  const milliseconds = (fraction ?? "0").padEnd(3, "0").slice(0, 3);
+  return (Number(minutes) * 60 + Number(seconds)) * 1000 + Number(milliseconds);
+}
 
 function parseLrc(text: string): Line[] {
   const lines: Line[] = [];
   for (const row of text.split(/\r?\n/)) {
     const matches = [...row.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
-    const lyric = row.replace(/\[(?:\d{1,3}):(\d{2})(?:[.:]\d{1,3})?\]/g, "").trim();
+    const timestampless = row.replace(/\[(?:\d{1,3}):(\d{2})(?:[.:]\d{1,3})?\]/g, "");
+    const wordMatches = [...timestampless.matchAll(/<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)/g)];
+    const words = wordMatches
+      .map((match, index) => ({
+        text: match[4].trim(),
+        startMs: timestampMs(match[1], match[2], match[3]),
+        endMs: wordMatches[index + 1]
+          ? timestampMs(wordMatches[index + 1][1], wordMatches[index + 1][2], wordMatches[index + 1][3])
+          : Number.MAX_SAFE_INTEGER,
+      }))
+      .filter((word) => word.text);
+    const lyric = timestampless.replace(/<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g, "").trim();
     for (const match of matches) {
-      const fraction = (match[3] ?? "0").padEnd(3, "0").slice(0, 3);
-      lines.push({ timeMs: (Number(match[1]) * 60 + Number(match[2])) * 1000 + Number(fraction), text: lyric });
+      lines.push({ timeMs: timestampMs(match[1], match[2], match[3]), endMs: Number.MAX_SAFE_INTEGER, text: lyric, words });
     }
   }
-  return lines.sort((a, b) => a.timeMs - b.timeMs);
+  return lines
+    .sort((a, b) => a.timeMs - b.timeMs)
+    .map((line, index, all) => ({ ...line, endMs: all[index + 1]?.timeMs ?? Number.MAX_SAFE_INTEGER }));
+}
+
+function groupStanzas(lines: Line[], targetSize: number) {
+  const stanzas: Line[][] = [];
+  for (let index = 0; index < lines.length; index += targetSize) stanzas.push(lines.slice(index, index + targetSize));
+  if (stanzas.length > 1 && stanzas[stanzas.length - 1].length === 1) stanzas[stanzas.length - 2].push(...stanzas.pop()!);
+  return stanzas;
+}
+
+function lineWords(line: Line, positionMs: number, offsetMs: number) {
+  if (!line.words.length) return line.text || "♪";
+  return line.words.map((word, index) => {
+    const active = positionMs >= word.startMs + offsetMs && positionMs < word.endMs + offsetMs;
+    const past = positionMs >= word.endMs + offsetMs;
+    return <span className={active ? "active" : past ? "past" : ""} key={`${word.startMs}-${index}`}>{word.text}{index < line.words.length - 1 ? " " : ""}</span>;
+  });
 }
 
 function durationLabel(seconds: number | null) {
@@ -69,11 +104,59 @@ const LyricsLineList = memo(function LyricsLineList({
   </div>;
 });
 
+function AlternatingLyrics({
+  lines, active, positionMs, displayOffsetMs,
+}: {
+  lines: Line[]; active: number; positionMs: number; displayOffsetMs: number;
+}) {
+  const stanzas = useMemo(() => groupStanzas(lines, 3), [lines]);
+  const currentStanza = Math.max(0, stanzas.findIndex((stanza) => stanza.some((line) => lines.indexOf(line) === active)));
+  const visibleStanzas = [currentStanza, currentStanza + 1].filter((index) => index < stanzas.length);
+
+  return <div className="lyrics-presentation lyrics-alternating" aria-live="polite">
+    {visibleStanzas.map((stanzaIndex) => {
+      const stanza = stanzas[stanzaIndex];
+      const side = stanzaIndex % 2 ? "right" : "left";
+      return <article className={`lyrics-alternating-stanza ${side} ${stanzaIndex === currentStanza ? "current" : "upcoming"}`} key={`${stanzaIndex}-${stanza[0]?.timeMs ?? 0}`}>
+        {stanza.map((line) => {
+          const lineIndex = lines.indexOf(line);
+          return <p className={lineIndex === active ? "active" : lineIndex < active ? "past" : ""} key={line.timeMs}>
+            {lineWords(line, positionMs, displayOffsetMs)}
+          </p>;
+        })}
+      </article>;
+    })}
+  </div>;
+}
+
+function KineticLyrics({
+  lines, active, positionMs, displayOffsetMs, audioAmplitude = 0,
+}: {
+  lines: Line[]; active: number; positionMs: number; displayOffsetMs: number; audioAmplitude?: number;
+}) {
+  const phrases = useMemo(() => groupStanzas(lines, 2), [lines]);
+  const phraseIndex = Math.max(0, phrases.findIndex((phrase) => phrase.some((line) => lines.indexOf(line) === active)));
+  const phrase = phrases[phraseIndex] ?? [];
+  const side = phraseIndex % 2 ? "right" : "left";
+
+  return <div className="lyrics-presentation lyrics-kinetic" aria-live="polite">
+    <article className={`lyrics-kinetic-phrase ${side}`} key={`${phraseIndex}-${phrase[0]?.timeMs ?? 0}`}>
+      {phrase.map((line) => {
+        const lineIndex = lines.indexOf(line);
+        const isActive = lineIndex === active;
+        return <p className={isActive ? "active" : ""} key={line.timeMs} style={isActive ? { transform: `scale(${(1 + Math.max(0, Math.min(1, audioAmplitude)) * 0.04).toFixed(3)})` } : undefined}>
+          {lineWords(line, positionMs, displayOffsetMs)}
+        </p>;
+      })}
+    </article>
+  </div>;
+}
+
 export function LyricsView({
-  track, text, positionMs, offsetMs = 0, source, loading = false,
+  track, text, positionMs, offsetMs = 0, source, loading = false, audioAmplitude = 0,
   expanded = false, preview = false, visible = true, onExpand, onClose, onSeek, onImported, onOffsetSaved,
 }: {
-  track: Track; text: string; positionMs: number; offsetMs?: number; source?: string | null;
+  track: Track; text: string; positionMs: number; offsetMs?: number; source?: string | null; audioAmplitude?: number;
   loading?: boolean; expanded?: boolean; preview?: boolean; visible?: boolean; onExpand?: () => void;
   onClose?: () => void; onSeek?: (positionMs: number) => void;
   onImported?: (result: LyricsData) => void; onOffsetSaved?: (offsetMs: number) => void;
@@ -87,6 +170,7 @@ export function LyricsView({
   onSeekRef.current = onSeek;
   const seekTo = useCallback((positionMs: number) => onSeekRef.current?.(positionMs), []);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [mode, setMode] = useState<LyricsMode>("alternating");
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LyricsSearchResult[]>([]);
@@ -208,6 +292,11 @@ export function LyricsView({
     <header className="lyrics-heading">
       <div><strong>Lyrics</strong>{source?.startsWith("LRCLIB:") ? <span>Imported from LRCLIB</span> : source === "YouTube:captions" ? <span>YouTube captions</span> : null}</div>
       <div className="lyrics-actions">
+        <div className="lyrics-mode-picker" role="group" aria-label="Lyrics presentation">
+          <button className={mode === "scroll" ? "active" : ""} type="button" aria-label="Classic scrolling lyrics" title="Classic lyrics" aria-pressed={mode === "scroll"} onClick={() => setMode("scroll")}><Rows3 size={15} /></button>
+          <button className={mode === "alternating" ? "active" : ""} type="button" aria-label="Alternating side-block lyrics" title="Alternating lyrics" aria-pressed={mode === "alternating"} onClick={() => setMode("alternating")}><Columns2 size={15} /></button>
+          <button className={mode === "kinetic" ? "active" : ""} type="button" aria-label="Kinetic side-snap lyrics" title="Kinetic lyrics" aria-pressed={mode === "kinetic"} onClick={() => setMode("kinetic")}><Zap size={15} /></button>
+        </div>
         {source === "YouTube:captions" && <button type="button" aria-label="Find song lyrics to replace captions" title="Find song lyrics" onClick={openSearch}><Search size={17} /></button>}
         <button type="button" className={draftOffsetMs !== offsetMs ? "lyrics-actions-unsaved" : undefined} aria-label={`${actionsOpen ? "Hide" : "Show"} lyrics actions${draftOffsetMs !== offsetMs ? ", unsaved timing changes" : ""}`} aria-expanded={actionsOpen} title={draftOffsetMs !== offsetMs ? "Unsaved timing changes" : actionsOpen ? "Hide actions" : "Lyrics actions"} onClick={toggleActions}><MoreHorizontal size={19} /></button>
         {onExpand && <button aria-label="Open lyrics in full mode" title="Full mode" onClick={onExpand}><Maximize2 size={17} /></button>}
@@ -256,7 +345,9 @@ export function LyricsView({
       </div>}
     </div> : <>
       {errorAlert}
-      {lines.length || plainLines.length ? <LyricsLineList
+      {lines.length || plainLines.length ? lines.length && mode !== "scroll" ? (
+        mode === "alternating" ? <AlternatingLyrics lines={lines} active={active} positionMs={positionMs} displayOffsetMs={displayOffsetMs} /> : <KineticLyrics lines={lines} active={active} positionMs={positionMs} displayOffsetMs={displayOffsetMs} audioAmplitude={audioAmplitude} />
+      ) : <LyricsLineList
         lines={lines}
         plainLines={plainLines}
         active={active}

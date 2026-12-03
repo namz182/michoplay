@@ -78,6 +78,7 @@ export const api = {
   removeFolder: (folder: string) => invoke<Track[]>("library_remove_folder", { folder }),
   artwork: (artworkKey: string) => invoke<string | null>("library_artwork", { artworkKey }),
   state: () => invoke<PlayerSnapshot>("player_state"),
+  audioAmplitude: () => invoke<number>("player_audio_amplitude"),
   play: (trackId: number) => invoke<void>("player_play_track", { trackId }),
   playCollection: (trackIds: number[], startId: number) => invoke<void>("player_play_collection", { trackIds, startId }),
   toggle: () => invoke<void>("player_toggle"),

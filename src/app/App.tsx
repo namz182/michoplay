@@ -183,6 +183,7 @@ export default function App() {
   const [lyricsOffsetMs, setLyricsOffsetMs] = useState(0);
   const [lyricsSource, setLyricsSource] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [audioAmplitude, setAudioAmplitude] = useState(0);
   const lyricsRequestVersion = useRef(0);
   const [mobileLyricsExpanded, setMobileLyricsExpanded] = useState(false);
   const [mobilePlayerLyricsOpen, setMobilePlayerLyricsOpen] = useState(false);
@@ -1470,6 +1471,28 @@ export default function App() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [tracks, hiddenTrackIds]);
+  useEffect(() => {
+    const lyricsVisible = lyricsOpen || fullModeLyrics || mobilePlayerLyricsOpen || mobileLyricsExpanded;
+    if (!isTauri() || !lyricsVisible || !player.isPlaying) {
+      setAudioAmplitude(0);
+      return;
+    }
+    let active = true;
+    const readAmplitude = () => {
+      if (document.visibilityState !== "visible") return;
+      void api.audioAmplitude().then((value) => {
+        if (active) setAudioAmplitude(Math.max(0, Math.min(1, value)));
+      }).catch(() => {
+        if (active) setAudioAmplitude(0);
+      });
+    };
+    readAmplitude();
+    const timer = window.setInterval(readAmplitude, 50);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [fullModeLyrics, lyricsOpen, mobileLyricsExpanded, mobilePlayerLyricsOpen, player.isPlaying]);
   useEffect(() => {
     saveStoredData("library-roots", JSON.stringify(roots));
   }, [roots]);
@@ -4201,6 +4224,7 @@ export default function App() {
                   offsetMs={lyricsOffsetMs}
                   source={lyricsSource}
                   loading={lyricsLoading}
+                  audioAmplitude={audioAmplitude}
                   visible={lyricsOpen}
                   onImported={(result) =>
                     handleLyricsImported(footerTrack.id, result)
@@ -5698,6 +5722,7 @@ export default function App() {
                       offsetMs={lyricsOffsetMs}
                       source={lyricsSource}
                       loading={lyricsLoading}
+                      audioAmplitude={audioAmplitude}
                       onImported={(result) =>
                         handleLyricsImported(footerTrack.id, result)
                       }
@@ -6340,6 +6365,7 @@ export default function App() {
                       offsetMs={lyricsOffsetMs}
                       source={lyricsSource}
                       loading={lyricsLoading}
+                      audioAmplitude={audioAmplitude}
                       expanded
                       onImported={(result) =>
                         handleLyricsImported(footerTrack.id, result)
@@ -6570,6 +6596,7 @@ export default function App() {
             offsetMs={lyricsOffsetMs}
             source={lyricsSource}
             loading={lyricsLoading}
+            audioAmplitude={audioAmplitude}
             expanded
             onImported={(result) =>
               handleLyricsImported(footerTrack.id, result)

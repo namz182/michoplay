@@ -214,6 +214,71 @@ impl<S: Source> Source for EqualizerSource<S> {
     }
 }
 
+/// Measures the post-equalizer signal without retaining or duplicating audio.
+/// The UI reads the smoothed envelope as a normalized 0.0–1.0 value.
+struct AmplitudeSource<S: Source> {
+    input: S,
+    amplitude: Arc<AtomicU32>,
+    envelope: f32,
+    samples_since_publish: u16,
+}
+
+impl<S: Source> AmplitudeSource<S> {
+    fn new(input: S, amplitude: Arc<AtomicU32>) -> Self {
+        Self {
+            input,
+            amplitude,
+            envelope: 0.0,
+            samples_since_publish: 0,
+        }
+    }
+}
+
+impl<S: Source> Iterator for AmplitudeSource<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.input.next()?;
+        let level = sample.abs().min(1.0);
+        // Attack quickly enough to acknowledge drums; release slowly enough
+        // that the meter is readable between samples.
+        self.envelope = if level > self.envelope {
+            self.envelope * 0.72 + level * 0.28
+        } else {
+            self.envelope * 0.94 + level * 0.06
+        };
+        self.samples_since_publish = self.samples_since_publish.saturating_add(1);
+        if self.samples_since_publish >= 128 {
+            self.samples_since_publish = 0;
+            self.amplitude
+                .store(self.envelope.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        }
+        Some(sample)
+    }
+}
+
+impl<S: Source> Source for AmplitudeSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.input.current_span_len()
+    }
+    fn channels(&self) -> ChannelCount {
+        self.input.channels()
+    }
+    fn sample_rate(&self) -> SampleRate {
+        self.input.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.input.total_duration()
+    }
+    fn try_seek(&mut self, position: Duration) -> Result<(), SeekError> {
+        self.input.try_seek(position)?;
+        self.envelope = 0.0;
+        self.samples_since_publish = 0;
+        self.amplitude.store(0.0_f32.to_bits(), Ordering::Relaxed);
+        Ok(())
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Track {
@@ -808,6 +873,7 @@ struct PlayerCore {
     sleep_timer_at_track_end: bool,
     equalizer_bands: Arc<[AtomicU32; 6]>,
     equalizer_enabled: Arc<AtomicBool>,
+    audio_amplitude: Arc<AtomicU32>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -2376,6 +2442,8 @@ impl PlayerCore {
                 sink.pause();
             }
             self.is_playing = false;
+            self.audio_amplitude
+                .store(0.0_f32.to_bits(), Ordering::Relaxed);
             return Ok(());
         }
         let Some(index) = self.current_queue_index else {
@@ -2403,6 +2471,8 @@ impl PlayerCore {
             self.resume_after_interruption = false;
             self.sink = None;
             self.output = None;
+            self.audio_amplitude
+                .store(0.0_f32.to_bits(), Ordering::Relaxed);
         }
     }
 
@@ -2664,10 +2734,15 @@ impl PlayerCore {
         }
         let sink = self.sink.as_ref().expect("sink initialized");
         sink.clear();
-        sink.append(EqualizerSource::new(
-            source,
-            self.equalizer_bands.clone(),
-            self.equalizer_enabled.clone(),
+        self.audio_amplitude
+            .store(0.0_f32.to_bits(), Ordering::Relaxed);
+        sink.append(AmplitudeSource::new(
+            EqualizerSource::new(
+                source,
+                self.equalizer_bands.clone(),
+                self.equalizer_enabled.clone(),
+            ),
+            self.audio_amplitude.clone(),
         ));
         sink.play();
         self.resume_after_interruption = false;
@@ -6346,6 +6421,19 @@ fn player_state(state: State<'_, AppState>) -> Result<PlayerSnapshot, String> {
         .snapshot())
 }
 
+#[cfg_attr(target_os = "android", tauri::command(async))]
+#[cfg_attr(not(target_os = "android"), tauri::command)]
+fn player_audio_amplitude(state: State<'_, AppState>) -> Result<f32, String> {
+    let core = state
+        .0
+        .lock()
+        .map_err(|_| "The player is unavailable.".to_owned())?;
+    if !core.is_playing {
+        return Ok(0.0);
+    }
+    Ok(f32::from_bits(core.audio_amplitude.load(Ordering::Relaxed)).clamp(0.0, 1.0))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -6788,6 +6876,7 @@ pub fn run() {
             player_set_volume,
             player_set_equalizer_bands,
             player_state,
+            player_audio_amplitude,
             media_update,
             media_stop
         ])
