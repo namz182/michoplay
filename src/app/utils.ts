@@ -68,6 +68,7 @@ export const initialPlayer: PlayerSnapshot = {
   sleepTimerAtTrackEnd: false,
   equalizerBands: Array(6).fill(0),
   equalizerEnabled: false,
+  visualizerBands: Array(32).fill(0),
 };
 export function storedLibraryRoots(): string[] {
   const roots = stored<unknown>("library-roots", []);

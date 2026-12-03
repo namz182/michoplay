@@ -91,6 +91,8 @@ import { CollectionGrid } from "../components/library/CollectionGrid";
 import packageInfo from "../../package.json";
 import { youtubeDownloadErrorText } from "../lib/youtube-size";
 import { Cover, useArtwork } from "./Artwork";
+import { EyePauseTracker } from "./EyePauseTracker";
+import { ParticleVisualizer } from "./ParticleVisualizer";
 import { LyricsBadge } from "../components/LyricsBadge";
 import { LyricsView } from "../screens/lyrics/LyricsView";
 import { SpotifyImportScreen } from "../screens/spotify/SpotifyImportScreen";
@@ -177,6 +179,7 @@ export default function App() {
   );
   const [fullMode, setFullMode] = useState(false);
   const [fullModeLyrics, setFullModeLyrics] = useState(false);
+  const [fullModeVisualizer, setFullModeVisualizer] = useState(false);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const [lyricsText, setLyricsText] = useState<string | null>(null);
@@ -437,6 +440,8 @@ export default function App() {
   const [zoomLevel, setZoomLevel] = useState(initialZoomLevel);
   const [draggedQueue, setDraggedQueue] = useState<number | null>(null);
   const [queueDrop, setQueueDrop] = useState<number | null>(null);
+  const queueLayoutRef = useRef(new Map<string, DOMRect>());
+  const queueMotionPending = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
   const downloadNavRef = useRef<HTMLButtonElement>(null);
   const downloadFeedbackVersion = useRef(0);
@@ -704,6 +709,53 @@ export default function App() {
       setMessage(String(error));
     }
   }, []);
+  const runQueueMotion = useCallback(
+    async (action: () => Promise<unknown>) => {
+      queueMotionPending.current = true;
+      await run(action);
+    },
+    [run],
+  );
+  useLayoutEffect(() => {
+    const entries = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-queue-motion]"),
+    );
+    const previous = queueLayoutRef.current;
+    const next = new Map<string, DOMRect>();
+    const shouldAnimate =
+      queueMotionPending.current &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    entries.forEach((element, index) => {
+      const key = `${element.dataset.queueSurface}:${element.dataset.queueMotion}`;
+      const rect = element.getBoundingClientRect();
+      const before = previous.get(key);
+      next.set(key, rect);
+      const distance = before ? before.top - rect.top : 0;
+      if (!shouldAnimate || Math.abs(distance) < 1) return;
+      // Lower cards start first, reading as a stack settling from bottom up.
+      const fromBottom = entries.length - index - 1;
+      element.animate(
+        [
+          {
+            transform: `translate3d(0, ${distance + 9}px, 0) rotate(${distance > 0 ? -0.45 : 0.45}deg) scale(1.018)`,
+            boxShadow: "0 12px 22px rgba(0, 0, 0, 0.22)",
+          },
+          {
+            transform: "translate3d(0, 0, 0) rotate(0deg) scale(1)",
+            boxShadow: "0 0 0 rgba(0, 0, 0, 0)",
+          },
+        ],
+        {
+          duration: 260,
+          delay: fromBottom * 22,
+          easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+          fill: "both",
+        },
+      );
+    });
+    queueLayoutRef.current = next;
+    queueMotionPending.current = false;
+  }, [player.queue]);
   function openMetadataEditor(track: Track) {
     setMenu(null);
     setMetadataTrack(track);
@@ -1472,7 +1524,7 @@ export default function App() {
     };
   }, [tracks, hiddenTrackIds]);
   useEffect(() => {
-    const lyricsVisible = lyricsOpen || fullModeLyrics || mobilePlayerLyricsOpen || mobileLyricsExpanded;
+    const lyricsVisible = lyricsOpen || fullModeLyrics || fullModeVisualizer || mobilePlayerLyricsOpen || mobileLyricsExpanded;
     if (!isTauri() || !lyricsVisible || !player.isPlaying) {
       setAudioAmplitude(0);
       return;
@@ -1492,7 +1544,7 @@ export default function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [fullModeLyrics, lyricsOpen, mobileLyricsExpanded, mobilePlayerLyricsOpen, player.isPlaying]);
+  }, [fullModeLyrics, fullModeVisualizer, lyricsOpen, mobileLyricsExpanded, mobilePlayerLyricsOpen, player.isPlaying]);
   useEffect(() => {
     saveStoredData("library-roots", JSON.stringify(roots));
   }, [roots]);
@@ -3761,6 +3813,7 @@ export default function App() {
         } as CSSProperties
       }
     >
+      <EyePauseTracker active={player.isPlaying} fullMode={fullMode} />
       <svg className="mobile-svg-defs" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient
@@ -5377,6 +5430,8 @@ export default function App() {
                           <div
                             key={id}
                             draggable
+                            data-queue-motion={id}
+                            data-queue-surface="desktop"
                             className={`queue-row ${draggedQueue === index ? "dragging" : ""} ${queueDrop === index ? "drop-target" : ""} ${player.priorityQueue.includes(id) ? "priority" : ""}`}
                             onDragStart={(event) => {
                               setDraggedQueue(index);
@@ -5398,7 +5453,7 @@ export default function App() {
                                 draggedQueue !== null &&
                                 draggedQueue !== index
                               )
-                                void run(() =>
+                                void runQueueMotion(() =>
                                   api.queueMove(draggedQueue, index),
                                 );
                               setDraggedQueue(null);
@@ -5434,7 +5489,7 @@ export default function App() {
                                 aria-label={`Move ${track.title} up`}
                                 disabled={index === 0}
                                 onClick={() =>
-                                  void run(() =>
+                                  void runQueueMotion(() =>
                                     api.queueMove(index, index - 1),
                                   )
                                 }
@@ -5446,7 +5501,7 @@ export default function App() {
                                 aria-label={`Move ${track.title} down`}
                                 disabled={index === player.queue.length - 1}
                                 onClick={() =>
-                                  void run(() =>
+                                  void runQueueMotion(() =>
                                     api.queueMove(index, index + 1),
                                   )
                                 }
@@ -5529,7 +5584,7 @@ export default function App() {
               layout="bar"
               player={player}
               disabled={!tracks.length}
-              onShuffle={() => void run(api.shuffle)}
+              onShuffle={() => void runQueueMotion(api.shuffle)}
               onPrevious={() => void run(api.previous)}
               onToggle={() =>
                 void run(
@@ -5709,11 +5764,30 @@ export default function App() {
                   <Minimize2 size={17} />
                   Exit full mode
                 </button>
+                <button
+                  className={`full-mode-visualizer-toggle ${fullModeVisualizer ? "active" : ""}`}
+                  aria-pressed={fullModeVisualizer}
+                  title={fullModeVisualizer ? "Show album art" : "Show visualizer"}
+                  onClick={() => {
+                    setFullModeVisualizer((visible) => !visible);
+                    setFullModeLyrics(false);
+                  }}
+                >
+                  <AudioLines size={16} />
+                  {fullModeVisualizer ? "Album art" : "Visualizer"}
+                </button>
               </div>
             </header>
             <div className="full-mode-layout">
               <div className="full-mode-main">
-                {fullModeLyrics && footerTrack ? (
+                {fullModeVisualizer && footerTrack ? (
+                  <div className="full-mode-visualizer-wrap">
+                    <ParticleVisualizer
+                      bands={player.visualizerBands}
+                      playing={player.isPlaying}
+                    />
+                  </div>
+                ) : fullModeLyrics && footerTrack ? (
                   <div className="full-mode-lyrics-wrap">
                     <LyricsView
                       track={footerTrack}
@@ -5778,7 +5852,7 @@ export default function App() {
                   <TransportControls
                     layout="full"
                     player={player}
-                    onShuffle={() => void run(api.shuffle)}
+                    onShuffle={() => void runQueueMotion(api.shuffle)}
                     onPrevious={() => void run(api.previous)}
                     onToggle={() =>
                       void run(
@@ -5792,7 +5866,10 @@ export default function App() {
                     onNext={() => void run(api.next)}
                     onRepeat={() => void run(api.repeat)}
                     lyricsActive={fullModeLyrics}
-                    onLyrics={() => setFullModeLyrics((open) => !open)}
+                    onLyrics={() => {
+                      setFullModeVisualizer(false);
+                      setFullModeLyrics((open) => !open);
+                    }}
                   />
                   <div className="full-mode-seek">
                     <span>{time(seekPreviewMs ?? player.positionMs)}</span>
@@ -5882,6 +5959,8 @@ export default function App() {
                         <button
                           className="full-mode-track"
                           key={id}
+                          data-queue-motion={id}
+                          data-queue-surface="full"
                           onClick={() => void run(() => api.play(id))}
                         >
                           <Cover

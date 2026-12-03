@@ -16,6 +16,7 @@ use rodio::{
     Source,
 };
 use rusqlite::{params, Connection, OptionalExtension};
+use rustfft::{num_complex::Complex, Fft, FftPlanner};
 #[cfg(target_os = "android")]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,8 @@ use app_data::{app_data_load, app_data_migrate, app_data_save};
 use captions::vtt_to_lrc;
 
 const EQ_FREQUENCIES: [f32; 6] = [60.0, 150.0, 400.0, 1_000.0, 2_400.0, 15_000.0];
+const VISUALIZER_BANDS: usize = 32;
+const VISUALIZER_FFT_SIZE: usize = 1024;
 static LIBRARY_CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static LIBRARY_SCAN_CANCELLED: AtomicBool = AtomicBool::new(false);
 static LIBRARY_WATCHERS: OnceLock<Mutex<HashMap<PathBuf, RecommendedWatcher>>> = OnceLock::new();
@@ -210,6 +213,129 @@ impl<S: Source> Source for EqualizerSource<S> {
         self.input.try_seek(position)?;
         self.states.fill([BiquadState::default(); 6]);
         self.channel = 0;
+        Ok(())
+    }
+}
+
+/// Measures the post-equalizer stream on the audio thread. The frontend reads
+/// these compact, logarithmic FFT bands; no timer-derived visual beat is used.
+struct SpectrumSource<S: Source> {
+    input: S,
+    bands: Arc<[AtomicU32; VISUALIZER_BANDS]>,
+    channels: usize,
+    channel: usize,
+    mono_sum: f32,
+    samples: Vec<f32>,
+    spectrum: Vec<Complex<f32>>,
+    fft: Arc<dyn Fft<f32>>,
+    sample_rate: SampleRate,
+}
+
+impl<S: Source> SpectrumSource<S> {
+    fn new(input: S, bands: Arc<[AtomicU32; VISUALIZER_BANDS]>) -> Self {
+        let sample_rate = input.sample_rate();
+        let mut planner = FftPlanner::<f32>::new();
+        Self {
+            channels: usize::from(input.channels()).max(1),
+            input,
+            bands,
+            channel: 0,
+            mono_sum: 0.0,
+            samples: Vec::with_capacity(VISUALIZER_FFT_SIZE),
+            spectrum: vec![Complex::new(0.0, 0.0); VISUALIZER_FFT_SIZE],
+            fft: planner.plan_fft_forward(VISUALIZER_FFT_SIZE),
+            sample_rate,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.channel = 0;
+        self.mono_sum = 0.0;
+        self.samples.clear();
+        for band in self.bands.iter() {
+            band.store(0.0_f32.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    fn analyze(&mut self) {
+        if self.samples.len() != VISUALIZER_FFT_SIZE {
+            return;
+        }
+        for (index, value) in self.samples.iter().enumerate() {
+            let window = 0.5
+                - 0.5
+                    * (2.0 * std::f32::consts::PI * index as f32
+                        / (VISUALIZER_FFT_SIZE - 1) as f32)
+                        .cos();
+            self.spectrum[index] = Complex::new(value * window, 0.0);
+        }
+        self.fft.process(&mut self.spectrum);
+        let nyquist = self.sample_rate as f32 * 0.45;
+        for band in 0..VISUALIZER_BANDS {
+            let lower = 32.0 * (nyquist / 32.0).powf(band as f32 / VISUALIZER_BANDS as f32);
+            let upper = 32.0 * (nyquist / 32.0).powf((band + 1) as f32 / VISUALIZER_BANDS as f32);
+            let start = ((lower * VISUALIZER_FFT_SIZE as f32 / self.sample_rate as f32).floor()
+                as usize)
+                .clamp(1, VISUALIZER_FFT_SIZE / 2 - 1);
+            let end = ((upper * VISUALIZER_FFT_SIZE as f32 / self.sample_rate as f32).ceil()
+                as usize)
+                .clamp(start + 1, VISUALIZER_FFT_SIZE / 2);
+            let power = self.spectrum[start..end]
+                .iter()
+                .map(|bin| bin.norm_sqr())
+                .sum::<f32>()
+                / (end - start) as f32;
+            let magnitude = (power.sqrt() / VISUALIZER_FFT_SIZE as f32).max(0.000_001);
+            let value = ((20.0 * magnitude.log10() + 72.0) / 72.0)
+                .clamp(0.0, 1.0)
+                .powf(0.72);
+            let previous = f32::from_bits(self.bands[band].load(Ordering::Relaxed));
+            let smoothed = if value > previous {
+                previous * 0.12 + value * 0.88
+            } else {
+                previous * 0.64 + value * 0.36
+            };
+            self.bands[band].store(smoothed.to_bits(), Ordering::Relaxed);
+        }
+        self.samples.clear();
+    }
+}
+
+impl<S: Source> Iterator for SpectrumSource<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.input.next()?;
+        self.mono_sum += sample;
+        self.channel += 1;
+        if self.channel == self.channels {
+            self.samples.push(self.mono_sum / self.channels as f32);
+            self.mono_sum = 0.0;
+            self.channel = 0;
+            if self.samples.len() == VISUALIZER_FFT_SIZE {
+                self.analyze();
+            }
+        }
+        Some(sample)
+    }
+}
+
+impl<S: Source> Source for SpectrumSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.input.current_span_len()
+    }
+    fn channels(&self) -> ChannelCount {
+        self.input.channels()
+    }
+    fn sample_rate(&self) -> SampleRate {
+        self.input.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.input.total_duration()
+    }
+    fn try_seek(&mut self, position: Duration) -> Result<(), SeekError> {
+        self.input.try_seek(position)?;
+        self.reset();
         Ok(())
     }
 }
@@ -842,6 +968,7 @@ struct PlayerSnapshot {
     sleep_timer_at_track_end: bool,
     equalizer_bands: [f32; 6],
     equalizer_enabled: bool,
+    visualizer_bands: [f32; VISUALIZER_BANDS],
 }
 
 #[derive(Default)]
@@ -874,6 +1001,7 @@ struct PlayerCore {
     equalizer_bands: Arc<[AtomicU32; 6]>,
     equalizer_enabled: Arc<AtomicBool>,
     audio_amplitude: Arc<AtomicU32>,
+    visualizer_bands: Arc<[AtomicU32; VISUALIZER_BANDS]>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -2444,6 +2572,9 @@ impl PlayerCore {
             self.is_playing = false;
             self.audio_amplitude
                 .store(0.0_f32.to_bits(), Ordering::Relaxed);
+            for band in self.visualizer_bands.iter() {
+                band.store(0.0_f32.to_bits(), Ordering::Relaxed);
+            }
             return Ok(());
         }
         let Some(index) = self.current_queue_index else {
@@ -2473,6 +2604,9 @@ impl PlayerCore {
             self.output = None;
             self.audio_amplitude
                 .store(0.0_f32.to_bits(), Ordering::Relaxed);
+            for band in self.visualizer_bands.iter() {
+                band.store(0.0_f32.to_bits(), Ordering::Relaxed);
+            }
         }
     }
 
@@ -2736,11 +2870,17 @@ impl PlayerCore {
         sink.clear();
         self.audio_amplitude
             .store(0.0_f32.to_bits(), Ordering::Relaxed);
+        for band in self.visualizer_bands.iter() {
+            band.store(0.0_f32.to_bits(), Ordering::Relaxed);
+        }
         sink.append(AmplitudeSource::new(
-            EqualizerSource::new(
-                source,
-                self.equalizer_bands.clone(),
-                self.equalizer_enabled.clone(),
+            SpectrumSource::new(
+                EqualizerSource::new(
+                    source,
+                    self.equalizer_bands.clone(),
+                    self.equalizer_enabled.clone(),
+                ),
+                self.visualizer_bands.clone(),
             ),
             self.audio_amplitude.clone(),
         ));
@@ -2847,6 +2987,9 @@ impl PlayerCore {
                 f32::from_bits(self.equalizer_bands[index].load(Ordering::Relaxed))
             }),
             equalizer_enabled: self.equalizer_enabled.load(Ordering::Relaxed),
+            visualizer_bands: std::array::from_fn(|index| {
+                f32::from_bits(self.visualizer_bands[index].load(Ordering::Relaxed))
+            }),
         }
     }
 }

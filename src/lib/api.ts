@@ -11,7 +11,7 @@ export type PlayerSnapshot = {
   volume: number; shuffle: boolean; repeatMode: "off" | "all" | "one";
   queue: number[]; priorityQueue: number[]; autoplay: boolean;
   sleepTimerRemainingMs: number | null; sleepTimerAtTrackEnd: boolean;
-  equalizerBands: number[]; equalizerEnabled: boolean;
+  equalizerBands: number[]; equalizerEnabled: boolean; visualizerBands: number[];
 };
 export type YoutubeSearchResult = { id: string; title: string; artist?: string | null; url: string; thumbnail: string | null; durationSeconds: number | null; isPlaylist: boolean; hasLyrics: boolean };
 export type SpotifySong = { id: string; title: string; artist: string; thumbnailUrl?: string | null; durationSeconds?: number | null };
