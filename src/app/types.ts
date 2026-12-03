@@ -42,6 +42,7 @@ export type ListeningRecord = {
   durationMs: number;
 };
 export type SavedPlaybackSession = {
+  sourceId?: string | null;
   currentTrackId: number | null;
   queue: number[];
   positionMs: number;

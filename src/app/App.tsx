@@ -1,3 +1,5 @@
+import { sourceId, pageSourceId, readCollectionUsage, compareCollectionUsage } from "./playbackSource";
+import { loadLaunchView } from "./launchView";
 import { samePlayerSnapshot } from "./playerSnapshot";
 import {
   Fragment,
@@ -159,14 +161,18 @@ import {
   defaultVolume,
 } from "./utils";
 
-export default function App() {
+export default function App({ initialTracks, cachedTracksRequest }: {
+  initialTracks: Track[];
+  cachedTracksRequest: Promise<Track[]>;
+}) {
+  const [launchView] = useState(loadLaunchView);
   const [history, setHistory] = useState({
-    entries: [{ section: "Home" } as Page],
+    entries: [launchView.page],
     index: 0,
   });
   const page = history.entries[history.index];
   const [roots, setRoots] = useState<string[]>(storedLibraryRoots);
-  const [tracks, setTracks] = useState<Track[]>([]);
+  const [tracks, setTracks] = useState<Track[]>(initialTracks);
   const [hiddenTrackIds, setHiddenTrackIds] = useState<number[]>(() => {
     const saved = stored<unknown>("hidden-tracks", []);
     return Array.isArray(saved)
@@ -174,6 +180,27 @@ export default function App() {
       : [];
   });
   const [player, setPlayer] = useState<PlayerSnapshot>(initialPlayer);
+  const [playbackSource, setPlaybackSource] = useState<string | null>(() => {
+    const saved = stored<SavedPlaybackSession | null>("playback-session", null);
+    return typeof saved?.sourceId === "string" ? saved.sourceId : null;
+  });
+  const playbackSourceRef = useRef(playbackSource);
+  const playbackStartChain = useRef(Promise.resolve());
+  const [collectionUsage, setCollectionUsage] = useState(() =>
+    readCollectionUsage(stored<unknown>("collection-usage", {})),
+  );
+  const [collectionShuffle, setCollectionShuffle] = useState<Record<string, boolean>>(() => {
+    const saved = stored<unknown>("collection-shuffle", {});
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, true] => entry[1] === true));
+  });
+  useEffect(() => {
+    saveStoredData("collection-usage", JSON.stringify(collectionUsage));
+  }, [collectionUsage]);
+  useEffect(() => {
+    saveStoredData("collection-shuffle", JSON.stringify(collectionShuffle));
+  }, [collectionShuffle]);
+
   const lastAudibleVolume = useRef(
     Math.max(0.01, stored("volume", defaultVolume())),
   );
@@ -245,8 +272,8 @@ export default function App() {
   const [seekPreviewMs, setSeekPreviewMs] = useState<number | null>(null);
   const seekCommitTimer = useRef<number | null>(null);
   const seekCommitVersion = useRef(0);
-  const [search, setSearch] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState(launchView.search);
+  const [searchOpen, setSearchOpen] = useState(launchView.searchOpen);
   const [foldersSearch, setFoldersSearch] = useState("");
   const [globalYoutubeSearchEnabled, setGlobalYoutubeSearchEnabled] = useState(
     () => stored("global-youtube-search-enabled", true),
@@ -266,8 +293,8 @@ export default function App() {
           .slice(0, 8)
       : [];
   });
-  const [inlineSearch, setInlineSearch] = useState("");
-  const [playlistSearchOpen, setPlaylistSearchOpen] = useState(false);
+  const [inlineSearch, setInlineSearch] = useState(launchView.inlineSearch);
+  const [playlistSearchOpen, setPlaylistSearchOpen] = useState(launchView.playlistSearchOpen);
   const [message, setMessage] = useState("");
   const [scanning, setScanning] = useState(false);
   const [scanNotificationDismissed, setScanNotificationDismissed] =
@@ -277,7 +304,7 @@ export default function App() {
     processed: number;
     total: number;
   } | null>(null);
-  const [startupLoading, setStartupLoading] = useState(() => isTauri());
+  const [startupLoading, setStartupLoading] = useState(() => isTauri() && initialTracks.length === 0);
   const [startupPhase, setStartupPhase] = useState("Preparing your library…");
   useEffect(() => {
     if (scanning) setScanNotificationDismissed(false);
@@ -360,7 +387,7 @@ export default function App() {
   );
   const [compact, setCompact] = useState(() => stored("compact", false));
   const [sortBy, setSortBy] = useState<TrackSort>(() => {
-    const saved = stored<string>("collection-sort", "recentlyAdded");
+    const saved = stored<string>("collection-sort", launchView.sortBy);
     if (saved === "title") return "titleAsc";
     if (saved === "duration") return "durationAsc";
     return trackSortOptions.some((option) => option.key === saved)
@@ -370,12 +397,12 @@ export default function App() {
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [mobileTab, restoreMobileTab] = useState<
     "home" | "search" | "library" | "youtube" | "downloads"
-  >("home");
+  >(launchView.mobileTab);
   const [mobileLibraryActionsOpen, setMobileLibraryActionsOpen] =
     useState(false);
   const [sidebarLibrarySearch, setSidebarLibrarySearch] = useState("");
-  const [sidebarLibrarySort, setSidebarLibrarySort] = useState<"recent" | "az">(
-    "recent",
+  const [sidebarLibrarySort, setSidebarLibrarySort] = useState<"frequent" | "az">(
+    "frequent",
   );
   const [mobilePlayerOpen, setMobilePlayerOpen] = useState(false);
   const [mobileQueueOpen, setMobileQueueOpen] = useState(false);
@@ -466,8 +493,11 @@ export default function App() {
     scrollTop: number;
     scrollLeft: number;
   };
-  const navigationViews = useRef(new Map<number, NavigationView>());
+  const navigationViews = useRef(new Map<number, NavigationView>([[0, launchView]]));
+  const scrollRestoration = useRef({ index: -1, interrupted: false });
   useLayoutEffect(() => {
+    if (scrollRestoration.current.index === history.index && scrollRestoration.current.interrupted) return;
+    scrollRestoration.current = { index: history.index, interrupted: false };
     const content = contentScrollRef.current;
     if (!content) return;
     const view = navigationViews.current.get(history.index);
@@ -482,18 +512,51 @@ export default function App() {
     const stage = content.querySelector(".content-page-stage");
     if (stage) observer.observe(stage);
     const stop = () => observer.disconnect();
-    const timer = window.setTimeout(stop, 1500);
-    content.addEventListener("pointerdown", stop, { passive: true, once: true });
-    content.addEventListener("wheel", stop, { passive: true, once: true });
-    content.addEventListener("touchstart", stop, { passive: true, once: true });
+    const interrupt = () => {
+      scrollRestoration.current.interrupted = true;
+      stop();
+    };
+    const timer = window.setTimeout(stop, startupLoading ? 20_000 : 1500);
+    content.addEventListener("pointerdown", interrupt, { passive: true, once: true });
+    content.addEventListener("wheel", interrupt, { passive: true, once: true });
+    content.addEventListener("touchstart", interrupt, { passive: true, once: true });
     return () => {
       stop();
       window.clearTimeout(timer);
-      content.removeEventListener("pointerdown", stop);
-      content.removeEventListener("wheel", stop);
-      content.removeEventListener("touchstart", stop);
+      content.removeEventListener("pointerdown", interrupt);
+      content.removeEventListener("wheel", interrupt);
+      content.removeEventListener("touchstart", interrupt);
     };
-  }, [history.index]);
+  }, [history.index, startupLoading]);
+  useEffect(() => {
+    const content = contentScrollRef.current;
+    let timer: number | undefined;
+    const persist = () => {
+      window.clearTimeout(timer);
+      saveStoredData("launch-view", JSON.stringify({
+        page, mobileTab, search, inlineSearch, searchOpen, playlistSearchOpen, sortBy,
+        scrollTop: startupLoading && !scrollRestoration.current.interrupted
+          ? navigationViews.current.get(history.index)?.scrollTop ?? 0 : content?.scrollTop ?? 0,
+        scrollLeft: startupLoading && !scrollRestoration.current.interrupted
+          ? navigationViews.current.get(history.index)?.scrollLeft ?? 0 : content?.scrollLeft ?? 0,
+      }));
+    };
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(persist, 300);
+    };
+    const onVisibility = () => { if (document.visibilityState === "hidden") persist(); };
+    persist();
+    content?.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", persist);
+    return () => {
+      window.clearTimeout(timer);
+      content?.removeEventListener("scroll", onScroll);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", persist);
+    };
+  }, [page, mobileTab, search, inlineSearch, searchOpen, playlistSearchOpen, sortBy, startupLoading, history.index]);
   useEffect(() => {
     setLyricsOpen(false);
     setMobileLyricsExpanded(false);
@@ -998,12 +1061,12 @@ export default function App() {
       return;
     }
     let active = true;
+    let freshLibraryLoaded = false;
     setStartupPhase("Loading saved songs…");
-    void api
-      .cachedTracks()
+    void cachedTracksRequest
       .then((cached) => {
         if (!active) return;
-        if (cached.length) setTracks(cached);
+        if (!freshLibraryLoaded && cached.length) setTracks(cached);
         setStartupLoading(false);
       })
       .catch(() => {
@@ -1046,6 +1109,7 @@ export default function App() {
           setScanning(true);
           const scanned = await api.refresh(nextRoots);
           if (!active) return;
+          freshLibraryLoaded = true;
           setTracks(scanned);
           setPlayer(await api.state());
           setYoutubeFolderScanned(true);
@@ -1261,6 +1325,8 @@ export default function App() {
       try {
         const scanned = await api.openAudioFiles(paths);
         if (!active) return;
+        playbackSourceRef.current = null;
+        setPlaybackSource(null);
         setTracks(scanned);
         setPlayer(await api.state());
         const folders = paths.map((path) => path.replace(/[\\/][^\\/]+$/, ""));
@@ -1396,6 +1462,7 @@ export default function App() {
       saveStoredData(
         "playback-session",
         JSON.stringify({
+          sourceId: playbackSourceRef.current,
           currentTrackId: state.currentTrackId,
           queue,
           positionMs: state.positionMs,
@@ -2315,11 +2382,11 @@ export default function App() {
       );
     if (matching.length) {
       const trackIds = matching.map((track) => track.id);
-      if (matching[0].id === player.currentTrackId) {
+      if (matching[0].id === player.currentTrackId && playbackSource === sourceId("download", item.id)) {
         await run(api.toggle);
         return;
       }
-      await run(() => api.playCollection(trackIds, trackIds[0]));
+      await run(() => startSource(trackIds, trackIds[0], sourceId("download", item.id)));
     } else
       setMessage(
         "The downloaded audio could not be found in Music/MichoPlay. Try refreshing the library.",
@@ -2770,6 +2837,7 @@ export default function App() {
         if (!item || !button) return;
         const isPlaying =
           item.status === "completed" &&
+          playbackSource === sourceId("download", item.id) &&
           player.isPlaying &&
           tracksForDownload(item, tracks, youtubeDirectory).some(
             (track) => track.id === player.currentTrackId,
@@ -2789,6 +2857,7 @@ export default function App() {
     panelView,
     showPanel,
     downloadPlaybackKey,
+    playbackSource,
     tracks,
     youtubeDirectory,
     player.currentTrackId,
@@ -2830,8 +2899,9 @@ export default function App() {
           });
         groups.get(folder.path)!.tracks.push(track);
       }
-    return [...groups.values()].sort((a, b) => a.title.localeCompare(b.title));
-  }, [availableTracks]);
+    return [...groups.values()].sort((a, b) =>
+      compareCollectionUsage(collectionUsage, sourceId("folder", a.key), sourceId("folder", b.key)) || a.title.localeCompare(b.title));
+  }, [availableTracks, collectionUsage]);
   const folderDetailKey =
     page.detail?.kind === "folder" ? page.detail.key : null;
   const selectedFolder = folderDetailKey
@@ -2860,8 +2930,9 @@ export default function App() {
         });
       groups.get(key)!.tracks.push(track);
     }
-    return [...groups.values()].sort((a, b) => a.title.localeCompare(b.title));
-  }, [availableTracks]);
+    return [...groups.values()].sort((a, b) =>
+      compareCollectionUsage(collectionUsage, sourceId("album", a.key), sourceId("album", b.key)) || a.title.localeCompare(b.title));
+  }, [availableTracks, collectionUsage]);
   const artists = useMemo(() => {
     const groups = new Map<string, Collection>();
     for (const track of availableTracks) {
@@ -2874,8 +2945,9 @@ export default function App() {
         });
       groups.get(track.artist)!.tracks.push(track);
     }
-    return [...groups.values()].sort((a, b) => a.title.localeCompare(b.title));
-  }, [availableTracks]);
+    return [...groups.values()].sort((a, b) =>
+      compareCollectionUsage(collectionUsage, sourceId("artist", a.key), sourceId("artist", b.key)) || a.title.localeCompare(b.title));
+  }, [availableTracks, collectionUsage]);
   const sidebarPlaylistItems = useMemo(() => {
     const items = playlists.filter(
       (item) =>
@@ -2886,8 +2958,9 @@ export default function App() {
     );
     if (sidebarLibrarySort === "az")
       items.sort((a, b) => a.name.localeCompare(b.name));
+    else items.sort((a, b) => compareCollectionUsage(collectionUsage, sourceId("playlist", a.id), sourceId("playlist", b.id)));
     return items;
-  }, [playlists, sidebarLibrarySearch, sidebarLibrarySort]);
+  }, [playlists, sidebarLibrarySearch, sidebarLibrarySort, collectionUsage]);
   const collectionTracks = useMemo(() => {
     const detail = page.detail;
     if (page.section === "Recently Played") return recentTracks;
@@ -2941,10 +3014,11 @@ export default function App() {
     () => collectionTracks.reduce((sum, track) => sum + track.durationMs, 0),
     [collectionTracks],
   );
-  const collectionHasCurrent = useMemo(
-    () => collectionTracks.some((track) => track.id === player.currentTrackId),
-    [collectionTracks, player.currentTrackId],
-  );
+  const currentPageSource = pageSourceId(page);
+  const collectionHasCurrent = playbackSource === currentPageSource && player.currentTrackId !== null;
+  const collectionPlayer = useMemo(() => collectionHasCurrent ? player : {
+    ...player, currentTrackId: null, isPlaying: false,
+  }, [player, collectionHasCurrent]);
   const sortedVisibleTracks = useMemo(() => {
     const sorted = [...visibleTracks];
     const compareTitle = (a: Track, b: Track) =>
@@ -3151,6 +3225,8 @@ export default function App() {
             .then(async (paths) => {
               if (!paths.length) return;
               const scanned = await api.openAudioFiles(paths);
+              playbackSourceRef.current = null;
+              setPlaybackSource(null);
               setTracks(scanned);
               setPlayer(await api.state());
               setRoots((prior) => [
@@ -3289,31 +3365,63 @@ export default function App() {
     currentArtworkDataUrl,
     player.isPlaying,
   ]);
-  const playCollection = (track: Track, items = sortedVisibleTracks) => {
-    if (track.id === player.currentTrackId) {
+  // Source identity is explicit: equal song lists still represent different collections.
+  function startSource(trackIds: number[], startId: number, source: string) {
+    if (!trackIds.length) return Promise.resolve();
+    // Rapid taps must commit source ownership in the same order as native playback.
+    const operation = playbackStartChain.current.catch(() => undefined).then(async () => {
+      const before = await api.state();
+      const shouldShuffle = collectionShuffle[source] ?? false;
+      if (before.shuffle !== shouldShuffle) await api.shuffle();
+      await api.playCollection(trackIds, startId);
+      playbackSourceRef.current = source;
+      setPlaybackSource(source);
+      const state = await api.state();
+      latestPlayerSnapshot.current = state;
+      setPlayer(state);
+      saveStoredData("playback-session", JSON.stringify({
+        sourceId: source, currentTrackId: state.currentTrackId,
+        queue: state.currentTrackId === null ? state.queue : [state.currentTrackId, ...state.queue],
+        positionMs: state.positionMs, isPlaying: state.isPlaying,
+      } satisfies SavedPlaybackSession));
+      setCollectionUsage((prior) => ({ ...prior,
+        [source]: { plays: (prior[source]?.plays ?? 0) + 1, lastPlayedAt: Date.now() },
+      }));
+    });
+    playbackStartChain.current = operation;
+    return operation;
+  }
+  const playCollection = (track: Track, items = sortedVisibleTracks, source = currentPageSource) => {
+    if (track.id === player.currentTrackId && playbackSource === source) {
       void run(api.toggle);
       return;
     }
-    void run(() =>
-      api.playCollection(
-        items.map((item) => item.id),
-        track.id,
-      ),
-    );
+    void run(() => startSource(items.map((item) => item.id), track.id, source));
   };
-  const isCollectionCurrent = (item: Collection) => {
-    const trackIds = new Set(item.tracks.map((track) => track.id));
-    return (
-      player.currentTrackId !== null &&
-      trackIds.has(player.currentTrackId) &&
-      player.queue.every((id) => trackIds.has(id))
-    );
+  const collectionStartTrack = (items: Track[], source: string) => {
+    if (!items.length) return null;
+    const startIndex = collectionShuffle[source] && items.length > 1
+      ? 1 + Math.floor(Math.random() * (items.length - 1))
+      : 0;
+    return items[startIndex];
   };
-  const playCardCollection = (item: Collection) => {
+  const isCollectionCurrent = (item: Collection, kind: "folder" | "playlist" | "album" | "artist") =>
+    player.currentTrackId !== null && playbackSource === sourceId(kind, item.key);
+  const playCardCollection = (item: Collection, kind: "folder" | "playlist" | "album" | "artist") => {
     const trackIds = item.tracks.map((track) => track.id);
     if (!trackIds.length) return;
-    if (isCollectionCurrent(item)) void run(api.toggle);
-    else void run(() => api.playCollection(trackIds, trackIds[0]));
+    if (isCollectionCurrent(item, kind)) void run(api.toggle);
+    else {
+      const source = sourceId(kind, item.key);
+      const start = collectionStartTrack(item.tracks, source);
+      if (start) void run(() => startSource(trackIds, start.id, source));
+    }
+  };
+  const shuffleCollection = () => {
+    const next = !collectionShuffle[currentPageSource];
+    setCollectionShuffle((prior) => ({ ...prior, [currentPageSource]: next }));
+    // Update native shuffle only when this collection owns the current queue.
+    if (collectionHasCurrent && player.shuffle !== next) void run(api.shuffle);
   };
   function openTrackMenu(track: Track, event: MouseEvent) {
     event.preventDefault();
@@ -3447,8 +3555,8 @@ export default function App() {
     if (result.trackId !== undefined) {
       if (isAndroid) setSearch("");
       setSearchOpen(!isAndroid);
-      if (result.trackId === player.currentTrackId) void run(api.toggle);
-      else void run(() => api.play(result.trackId!));
+      if (result.trackId === player.currentTrackId && playbackSource === sourceId("search")) void run(api.toggle);
+      else void run(() => startSource([result.trackId!], result.trackId!, sourceId("search")));
     } else if (result.page) {
         navigate(result.page);
     }
@@ -3472,7 +3580,7 @@ export default function App() {
   const rows = (items: Track[], emptyTitle = "No songs here") => (
     <TrackRows
       items={items}
-      player={player}
+      player={collectionPlayer}
       favorites={favoriteSet}
       compact={compact}
       rowHeight={isAndroid ? 64 : undefined}
@@ -3652,7 +3760,7 @@ export default function App() {
                       : undefined
                   }
                   isPlaying={
-                    result.trackId === player.currentTrackId && player.isPlaying
+                    playbackSource === sourceId("search") && result.trackId === player.currentTrackId && player.isPlaying
                   }
                   showPlayHover={false}
                 />
@@ -3768,33 +3876,6 @@ export default function App() {
           </linearGradient>
         </defs>
       </svg>
-      {startupLoading && (
-        <div
-          className="startup-loading"
-          role="status"
-          aria-live="polite"
-          aria-label="Loading MichoPlay"
-        >
-          <div className="startup-loading-card">
-            <span className="startup-loading-mark">
-              <AudioLines size={24} />
-            </span>
-            <div className="startup-loading-copy">
-              <strong>Loading MichoPlay</strong>
-              <span>{scanProgress?.phase ?? startupPhase}</span>
-              {scanProgress?.total ? (
-                <small>
-                  {scanProgress.processed.toLocaleString()} of{" "}
-                  {scanProgress.total.toLocaleString()} audio files
-                </small>
-              ) : (
-                <small>Preparing your library…</small>
-              )}
-            </div>
-            <span className="startup-loading-spinner" aria-hidden="true" />
-          </div>
-        </div>
-      )}
       {!isAndroid && (
         <input
           ref={importInput}
@@ -3933,15 +4014,15 @@ export default function App() {
           </label>
           <button
             className="library-sort"
-            aria-label={`Sort ${sidebarLibrarySort === "recent" ? "recently added" : "alphabetically"}; click to change`}
+            aria-label={`Sort ${sidebarLibrarySort === "frequent" ? "frequently played" : "alphabetically"}; click to change`}
             title="Change sort order"
             onClick={() =>
               setSidebarLibrarySort((value) =>
-                value === "recent" ? "az" : "recent",
+                value === "frequent" ? "az" : "frequent",
               )
             }
           >
-            <span>{sidebarLibrarySort === "recent" ? "Recents" : "A–Z"}</span>
+            <span>{sidebarLibrarySort === "frequent" ? "Frequently played" : "A–Z"}</span>
             <List size={16} />
           </button>
         </div>
@@ -4230,6 +4311,12 @@ export default function App() {
               aria-hidden={desktopLyricsOpen}
             >
               <>
+                {startupLoading && tracks.length === 0 && (
+                  <div className="startup-library-status" role="status" aria-live="polite">
+                    <span className="loading-indicator" aria-hidden="true" />
+                    <span>{scanProgress?.phase ?? startupPhase}</span>
+                  </div>
+                )}
                 {page.section === "Replay" ? (
                   <ReplayScreen
                     tracks={availableTracks}
@@ -4241,7 +4328,7 @@ export default function App() {
                     }}
                     onPlayTop={(ids) => {
                       const playable = ids.filter((id) => trackMap.has(id) && !hiddenTrackSet.has(id));
-                      if (playable.length) void run(() => api.playCollection(playable, playable[0]));
+                      if (playable.length) void run(() => startSource(playable, playable[0], sourceId("replay")));
                       else setMessage("These songs are no longer available in your library.");
                     }}
                     onSongs={() => navigate({ section: "Songs" })}
@@ -4359,11 +4446,12 @@ export default function App() {
                       setRecentSearches([]);
                       saveStoredData("recent-searches", "[]");
                     }}
-                    currentTrackId={player.currentTrackId}
-                    isPlaying={player.isPlaying}
+                    currentTrackId={playbackSource === sourceId("search") ? player.currentTrackId : null}
+                    isPlaying={playbackSource === sourceId("search") && player.isPlaying}
                   />
                 ) : isAndroid && mobileTab === "library" ? (
                   <MobileLibraryScreen
+                    collectionUsage={collectionUsage}
                     favorites={favorites}
                     availableTracks={availableTracks}
                     playlists={playlists}
@@ -4784,8 +4872,10 @@ export default function App() {
                               disabled={!visibleTracks.length}
                               onClick={() => {
                                 if (collectionHasCurrent) void run(api.toggle);
-                                else if (sortedVisibleTracks[0])
-                                  playCollection(sortedVisibleTracks[0]);
+                                else {
+                                  const start = collectionStartTrack(sortedVisibleTracks, currentPageSource);
+                                  if (start) playCollection(start);
+                                }
                               }}
                             >
                               {collectionHasCurrent && player.isPlaying ? (
@@ -4795,10 +4885,10 @@ export default function App() {
                               )}
                             </button>
                             <button
-                              className={`round-button shuffle-control ${player.shuffle ? "active" : ""}`}
+                              className={`round-button shuffle-control ${collectionShuffle[currentPageSource] ? "active" : ""}`}
                               aria-label="Shuffle"
                               disabled={!visibleTracks.length}
-                              onClick={() => void run(api.shuffle)}
+                              onClick={shuffleCollection}
                             >
                               <Shuffle size={18} />
                             </button>
@@ -5055,12 +5145,14 @@ export default function App() {
                       <CollectionGrid
                         collections={albums}
                         kind="album"
+                        isCurrentCollection={(item) => isCollectionCurrent(item, "album")}
                         onOpen={(item) => openDetail("Albums", "album", item)}
                       />
                     ) : page.section === "Artists" ? (
                       <CollectionGrid
                         collections={artists}
                         kind="artist"
+                        isCurrentCollection={(item) => isCollectionCurrent(item, "artist")}
                         onOpen={(item) => openDetail("Artists", "artist", item)}
                       />
                     ) : page.section === "Folders" ? (
@@ -5103,9 +5195,8 @@ export default function App() {
                           collections={visibleFolders}
                           kind="folder"
                           onOpen={(item) => openDetail("Home", "folder", item)}
-                          onPlay={playCardCollection}
-                          isCurrentCollection={isCollectionCurrent}
-                          playingId={player.currentTrackId}
+                          onPlay={(item) => playCardCollection(item, "folder")}
+                          isCurrentCollection={(item) => isCollectionCurrent(item, "folder")}
                           isPlaying={player.isPlaying}
                         />
                         {!folders.length && (
@@ -5136,7 +5227,9 @@ export default function App() {
                           </button>
                         </div>
                         <CollectionGrid
-                          collections={playlists.map((item) => ({
+                          collections={[...playlists].sort((a, b) =>
+                            compareCollectionUsage(collectionUsage, sourceId("playlist", a.id), sourceId("playlist", b.id)),
+                          ).map((item) => ({
                             key: item.id,
                             title: item.name,
                             subtitle: "",
@@ -5150,9 +5243,8 @@ export default function App() {
                           onOpen={(item) =>
                             openDetail("Playlists", "playlist", item)
                           }
-                          onPlay={playCardCollection}
-                          isCurrentCollection={isCollectionCurrent}
-                          playingId={player.currentTrackId}
+                          onPlay={(item) => playCardCollection(item, "playlist")}
+                          isCurrentCollection={(item) => isCollectionCurrent(item, "playlist")}
                           isPlaying={player.isPlaying}
                         />
                         {!playlists.length && (
@@ -5929,12 +6021,8 @@ export default function App() {
                               key={track.id}
                               onClick={() =>
                                 void run(() =>
-                                  api.playCollection(
-                                    fullBrowsePlaylistTracks.map(
-                                      (item) => item.id,
-                                    ),
-                                    track.id,
-                                  ),
+                                  startSource(fullBrowsePlaylistTracks.map((item) => item.id), track.id,
+                                    sourceId("playlist", fullBrowsePlaylistId)),
                                 )
                               }
                             >
@@ -6055,10 +6143,7 @@ export default function App() {
                                   key={track.id}
                                   onClick={() =>
                                     void run(() =>
-                                      api.playCollection(
-                                        availableTracks.map((item) => item.id),
-                                        track.id,
-                                      ),
+                                      startSource(availableTracks.map((item) => item.id), track.id, sourceId("songs")),
                                     )
                                   }
                                 >

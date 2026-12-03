@@ -1093,69 +1093,23 @@ button:disabled {
 .primary-button:disabled {
   opacity: 0.6;
 }
-.startup-loading {
+.app-boot {
   position: fixed;
-  z-index: 1000;
   inset: 0;
-  display: none;
-  place-items: center;
-  padding: 24px;
-  background: rgba(9, 9, 11, 0.96);
-  color: #f7f5f8;
-  backdrop-filter: blur(18px);
-}
-.startup-loading-card {
   display: grid;
-  width: min(420px, 100%);
-  grid-template-columns: 48px minmax(0, 1fr) 24px;
+  place-items: center;
+  background: #101514;
+}
+.startup-library-status {
+  display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 18px;
-  background: rgba(29, 27, 30, 0.98);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  gap: 10px;
+  padding: 12px 0;
+  color: #b5b0ba;
+  font-size: 13px;
 }
-.startup-loading-mark {
-  display: grid;
-  width: 48px;
-  height: 48px;
-  place-items: center;
-  border-radius: 15px;
-  background: var(--brand-gradient);
-  color: #302b38;
-}
-.startup-loading-copy {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
-}
-.startup-loading-copy strong {
-  color: #f7f5f8;
-  font-size: 15px;
-  font-weight: 800;
-}
-.startup-loading-copy span {
-  overflow: hidden;
-  color: #c1bbc4;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.startup-loading-copy small {
-  color: #8f8994;
-  font-size: 10px;
-}
-.startup-loading-spinner {
-  width: 20px;
-  height: 20px;
-  border: 2px solid rgba(255, 255, 255, 0.18);
-  border-top-color: var(--brand-highlight);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-.android-app .startup-loading {
-  display: none;
+.startup-library-status .loading-indicator {
+  flex-shrink: 0;
 }
 .loading-indicator {
   width: 19px;
@@ -11213,24 +11167,6 @@ body:has(.android-app),
   }
   .transport-buttons {
     gap: 5px;
-  }
-}
-@media (max-width: 560px) {
-  .startup-loading {
-    align-items: end;
-    padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
-    background: rgba(9, 9, 11, 0.88);
-  }
-  .startup-loading-card {
-    grid-template-columns: 42px minmax(0, 1fr) 20px;
-    gap: 11px;
-    padding: 14px;
-    border-radius: 16px;
-  }
-  .startup-loading-mark {
-    width: 42px;
-    height: 42px;
-    border-radius: 13px;
   }
 }
 
