@@ -1021,3 +1021,16 @@
 }
 
 #replay-top-songs, #replay-insights { scroll-margin-top: 24px; }
+
+.replay-story-share {
+  position: absolute; z-index: 3; left: 50%; bottom: 18px; transform: translateX(-50%);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-width: 104px; min-height: 44px; padding: 10px 20px; border-radius: 28px;
+  background: #f5eee8; color: #302b38; font: inherit; font-weight: 800;
+}
+.replay-share-opening { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: #0009; color: #f5eee8; }
+.replay-swipe-hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); color: #f5eee8; font-size: 12px; font-weight: 750; white-space: nowrap; pointer-events: none; }
+.is-mobile-story .replay-player-stage > canvas { touch-action: pan-x; }
+.is-mobile-story .replay-story-share { bottom: 41px; }
+.is-mobile-story .replay-player-controls { left: 14px; right: auto; bottom: 20px; gap: 8px; }
+.is-mobile-story .replay-player-controls button { width: 44px; height: 44px; }

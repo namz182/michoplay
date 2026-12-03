@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
+  ArrowDown,
+  ArrowUp,
+  Share2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -30,6 +33,7 @@ import { useReducedMotion } from "./useReducedMotion";
 import { ReplayBrand } from "./ReplayBrand";
 import { ReplayLoadingScreen } from "./ReplayLoadingScreen";
 import "./replay.css";
+const ReplayShareSheet = lazy(() => import("./ReplayShareSheet"));
 
 export function StoryPlayer({
   data,
@@ -51,7 +55,11 @@ export function StoryPlayer({
     abort = useRef<AbortController | null>(null),
     hold = useRef<{ x: number; y: number; time: number } | null>(null),
     disposeTimer = useRef(0),
-    firstExport = useRef<HTMLButtonElement>(null);
+    firstExport = useRef<HTMLButtonElement>(null),
+    artworkTask = useRef<Promise<ArtworkMap>>(Promise.resolve(new Map())),
+    lastWheel = useRef(0),
+    dragMotion = useRef<{ y: number; at: number; velocity: number }>({ y: 0, at: 0, velocity: 0 }),
+    dragAnimation = useRef<Animation | null>(null);
   const [index, setIndex] = useState(() => Math.max(0, data.stories.findIndex(item => item.id === initialStory))),
     [paused, setPaused] = useState(false),
     [muted, setMuted] = useState(false),
@@ -68,14 +76,22 @@ export function StoryPlayer({
     [progress, setProgress] = useState(0),
     [notice, setNotice] = useState(""),
     [scope, setScope] = useState<"all" | "current">("all"),
-    [withMusic, setWithMusic] = useState(Boolean(data.soundtrack?.length));
+    [withMusic, setWithMusic] = useState(Boolean(data.soundtrack?.length)),
+    [shareOpen, setShareOpen] = useState(false),
+    [mobile, setMobile] = useState(() => matchMedia("(max-width: 700px)").matches || /android/i.test(navigator.userAgent));
   const reduce = useReducedMotion(),
     story = data.stories[index],
     cue = useMemo(() => audio.trackFor(data, story, index) ??
       data.soundtrack?.[index % (data.soundtrack.length || 1)], [audio, data, story, index, ready, firstPlayable]);
   const stopped =
-    paused || holding || hidden || exporting || finished || !ready ||
+    paused || holding || hidden || exporting || shareOpen || finished || !ready ||
     (audio.available.length > 0 && !audioRunning && !muted);
+  useEffect(() => {
+    const query = matchMedia("(max-width: 700px)");
+    const update = () => setMobile(query.matches || /android/i.test(navigator.userAgent));
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   useEffect(() => {
     const context = audio.context;
     if (!context) return;
@@ -93,6 +109,7 @@ export function StoryPlayer({
     document.addEventListener("visibilitychange", visibility);
     return () => {
       abort.current?.abort();
+      dragAnimation.current?.cancel();
       audio.pause();
       disposeTimer.current = window.setTimeout(() => audio.dispose(), 0);
       document.removeEventListener("visibilitychange", visibility);
@@ -120,9 +137,10 @@ export function StoryPlayer({
   useEffect(() => {
     let active = true;
     // Artwork is optional for starting the story; late images repaint without resetting time.
-    void loadArtwork(data, art => {
+    const assets = loadArtwork(data, art => {
       if (active) { images.current = art; setArtRevision(value => value + 1); }
-    }).catch(() => {});
+    }).catch(() => images.current);
+    artworkTask.current = assets;
     const prepared = () => {
       if (!active) return;
       setLoadingStatus(audio.status);
@@ -197,13 +215,27 @@ export function StoryPlayer({
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [data, index, story, stopped, reduce, cue, artRevision, surfaceRevision]);
+  function settleDrag(offset: number, velocity = 0) {
+    const stage = canvas.current?.parentElement;
+    if (!stage) return;
+    dragAnimation.current?.cancel(); stage.style.transform = "";
+    if (reduce || Math.abs(offset) < .5) return;
+    const frames: Keyframe[] = Array.from({ length: 25 }, (_, i) => {
+      const seconds = i / 24 * .38, frequency = 24;
+      const y = (offset + (velocity + frequency * offset) * seconds) * Math.exp(-frequency * seconds);
+      return { transform: `translateY(${i === 24 ? 0 : y}px)` };
+    });
+    dragAnimation.current = stage.animate(frames, { duration: 380, easing: "linear" });
+  }
   function move(delta: number) {
-    if (exporting || finished) return;
+    if (exporting || shareOpen || finished) return;
     if (index === data.stories.length - 1 && delta > 0) {
       setFinished(true);
       return;
     }
-    setIndex((i) => Math.max(0, Math.min(data.stories.length - 1, i + delta)));
+    const next = Math.max(0, Math.min(data.stories.length - 1, index + delta));
+    if (mobile && next !== index) settleDrag(delta > 0 ? 60 : -60);
+    setIndex(next);
   }
   function again() {
     elapsed.current = 0;
@@ -275,20 +307,22 @@ export function StoryPlayer({
   return createPortal(
     <dialog
       ref={dialog}
-      className={`replay-dialog${finished ? " is-finished" : ""}${stopped ? " is-stopped" : ""}`}
+      className={`replay-dialog${finished ? " is-finished" : ""}${stopped ? " is-stopped" : ""}${mobile ? " is-mobile-story" : ""}`}
       aria-label="MichoPlay Replay story player"
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        if (shareOpen) setShareOpen(false);
+        else close();
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
+        if (shareOpen) return;
         if ((event.target as HTMLElement).closest("select,input")) return;
-        if (event.key === "ArrowRight") {
+        if (event.key === "ArrowRight" || (mobile && event.key === "ArrowDown")) {
           event.preventDefault();
           move(1);
         }
-        if (event.key === "ArrowLeft") {
+        if (event.key === "ArrowLeft" || (mobile && event.key === "ArrowUp")) {
           event.preventDefault();
           move(-1);
         }
@@ -348,8 +382,14 @@ export function StoryPlayer({
             role="img"
             aria-label={`${storyDescription(story, data)}${cue ? ` Music: ${cue.title} by ${cue.artist}.` : ""}`}
             title={cue ? `${cue.title} — ${cue.artist}` : undefined}
+            onWheel={event => {
+              if (!mobile || Math.abs(event.deltaY) < 30 || performance.now() - lastWheel.current < 600) return;
+              lastWheel.current = performance.now(); move(event.deltaY > 0 ? 1 : -1);
+            }}
             onPointerDown={(event) => {
               if (exporting) return;
+              dragAnimation.current?.cancel();
+              dragMotion.current = { y: event.clientY, at: performance.now(), velocity: 0 };
               hold.current = {
                 x: event.clientX,
                 y: event.clientY,
@@ -358,6 +398,17 @@ export function StoryPlayer({
               event.currentTarget.setPointerCapture(event.pointerId);
               setHolding(true);
             }}
+            onPointerMove={event => {
+              const start = hold.current;
+              if (!mobile || !start || exporting || shareOpen) return;
+              const dy = event.clientY - start.y, dx = event.clientX - start.x;
+              const now = performance.now(), last = dragMotion.current;
+              dragMotion.current = { y: event.clientY, at: now, velocity: (event.clientY - last.y) / Math.max(1, now - last.at) };
+              if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx)) return;
+              const boundary = (index === 0 && dy > 0);
+              const stage = event.currentTarget.parentElement;
+              if (stage) stage.style.transform = `translateY(${dy * (boundary ? .2 : 1)}px)`;
+            }}
             onPointerUp={(event) => {
               const start = hold.current;
               hold.current = null;
@@ -365,7 +416,12 @@ export function StoryPlayer({
               if (!start || exporting) return;
               const dx = event.clientX - start.x,
                 dy = event.clientY - start.y;
-              if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy))
+              if (mobile && (Math.abs(dy) > 45 || (Math.abs(dy) > 15 && Math.abs(dragMotion.current.velocity) > .6)) && Math.abs(dy) > Math.abs(dx)) {
+                if (index === 0 && dy > 0) settleDrag(dy * .2);
+                else { settleDrag(0); move(dy < 0 ? 1 : -1); }
+              }
+              else if (mobile && Math.abs(dy) >= 15) settleDrag(dy, dragMotion.current.velocity * 1000);
+              else if (!mobile && Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy))
                 move(dx < 0 ? 1 : -1);
               else if (
                 performance.now() - start.time < 250 &&
@@ -373,11 +429,12 @@ export function StoryPlayer({
                 Math.abs(dy) < 15
               ) {
                 const rect = event.currentTarget.getBoundingClientRect();
-                move(event.clientX - rect.left < rect.width * 0.35 ? -1 : 1);
+                move(mobile ? (event.clientY - rect.top < rect.height * .3 ? -1 : 1) : (event.clientX - rect.left < rect.width * .35 ? -1 : 1));
               }
             }}
             onPointerCancel={() => {
               hold.current = null;
+              settleDrag(0);
               setHolding(false);
             }}
           />
@@ -405,13 +462,15 @@ export function StoryPlayer({
               setMuted(true); setReady(true); setNotice("Music muted. You can turn it on when it’s ready.");
             }} />
           )}
+          {ready && <button className="replay-story-share" onClick={() => setShareOpen(true)} disabled={exporting}><Share2 size={17} />Share</button>}
+          {mobile && ready && <span className="replay-swipe-hint">Swipe up for more</span>}
           <nav className="replay-player-controls" aria-label="Story navigation">
             <button
               aria-label="Previous story"
               disabled={index === 0}
               onClick={() => move(-1)}
             >
-              <ChevronLeft size={22} />
+              {mobile ? <ArrowUp size={22} /> : <ChevronLeft size={22} />}
             </button>
             <button
               aria-label={
@@ -421,7 +480,7 @@ export function StoryPlayer({
               }
               onClick={() => move(1)}
             >
-              <ChevronRight size={22} />
+              {mobile ? <ArrowDown size={24} /> : <ChevronRight size={22} />}
             </button>
           </nav>
         </div>
@@ -478,6 +537,7 @@ export function StoryPlayer({
                 Include music
               </label>
             )}
+            <button className="replay-button secondary" onClick={() => setShareOpen(true)} disabled={!ready || exporting}><Share2 size={18} />Share summary</button>
             <button
               ref={firstExport}
               className="replay-button primary"
@@ -548,6 +608,10 @@ export function StoryPlayer({
           {notice}
         </p>
       </div>
+      {shareOpen && dialog.current && <Suspense fallback={<div className="replay-share-opening" role="status">Opening sharing…</div>}>
+        <ReplayShareSheet data={data} story={finished ? data.stories.find(item => item.id === "summary") ?? story : story}
+          cue={cue} artwork={artworkTask.current} container={dialog.current} onClose={() => setShareOpen(false)} />
+      </Suspense>}
     </dialog>,
     document.body,
   );

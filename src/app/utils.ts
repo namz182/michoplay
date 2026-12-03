@@ -19,7 +19,7 @@ export const latestReleaseApiUrl =
 export const michoplayGithubUrl = "https://github.com/namz182/michoplay";
 export const michoplayIssueUrl = "https://github.com/namz182/michoplay/issues/new";
 export const michoplayDeveloperUrl = "https://mainza.dev";
-export const michoplayWebsiteUrl = "https://michoplay.mainza.dev/";
+export { michoplayWebsiteUrl } from "../lib/app-links";
 export const youtubeSearchPageSize = 15;
 export const youtubeGlobalInitialResultLimit = youtubeSearchPageSize;
 export const youtubeFolderInitialResultLimit = youtubeSearchPageSize;

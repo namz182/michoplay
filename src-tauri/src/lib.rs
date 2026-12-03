@@ -3701,6 +3701,40 @@ async fn library_discover_music_folders(
 }
 
 #[tauri::command]
+async fn media_share_replay_image(
+    data_base64: String,
+    title: String,
+    text: String,
+    bridge: State<'_, MediaBridge>,
+) -> Result<(), String> {
+    use base64::Engine;
+    if data_base64.len() > 16 * 1024 * 1024 || title.len() > 200 || text.len() > 16_000 {
+        return Err("This Replay image is too large to share.".to_owned());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&data_base64)
+        .map_err(|_| "The Replay image could not be read.".to_owned())?;
+    if bytes.len() > 12 * 1024 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("Choose a valid Replay PNG image.".to_owned());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let plugin = android_media_plugin(&bridge)?;
+        let _: serde_json::Value = call_android_media(
+            plugin,
+            "shareReplayImage",
+            serde_json::json!({ "dataBase64": data_base64, "title": title, "text": text, "url": "https://michoplay.mainza.dev/" }),
+        ).await?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (bridge, title, text);
+        Err("Use Save image and Copy app link to share from this device.".to_owned())
+    }
+}
+
+#[tauri::command]
 async fn media_share_text(
     title: String,
     text: String,
@@ -6775,6 +6809,7 @@ pub fn run() {
             library_discover_music_folders,
             library_pick_audio_files,
             media_share_text,
+            media_share_replay_image,
             youtube_music_directory,
             youtube_search,
             spotify_public_metadata,

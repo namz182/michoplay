@@ -4,6 +4,7 @@ import android.app.Activity
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.ClipData
 import android.content.ContentUris
 import android.content.ContentValues
 import android.net.Uri
@@ -23,6 +24,7 @@ import androidx.activity.result.ActivityResult
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -108,6 +110,14 @@ class YoutubeDownloadConcurrencyArgs { var maxConcurrent: Int = 5 }
 @InvokeArg
 class ShareTextArgs {
   var title: String = ""
+  var text: String = ""
+  var url: String = ""
+}
+
+@InvokeArg
+class ShareReplayImageArgs {
+  var dataBase64: String = ""
+  var title: String = "MichoPlay Replay"
   var text: String = ""
   var url: String = ""
 }
@@ -236,6 +246,51 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().apply { put("saved", true) })
       } catch (_: Exception) {
         invoke.reject("Replay couldn’t be saved. Choose another destination.")
+      }
+    }
+  }
+
+  @Command
+  fun shareReplayImage(invoke: Invoke) {
+    val args = invoke.parseArgs(ShareReplayImageArgs::class.java)
+    if (args.dataBase64.length > 16 * 1024 * 1024 || args.text.length > 16000 || args.title.length > 200) {
+      invoke.reject("This Replay image is too large to share.")
+      return
+    }
+    io.execute {
+      try {
+        val bytes = android.util.Base64.decode(args.dataBase64, android.util.Base64.DEFAULT)
+        val signature = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+        if (bytes.size > 12 * 1024 * 1024 || !bytes.take(8).toByteArray().contentEquals(signature)) {
+          invoke.reject("The Replay image could not be read.")
+          return@execute
+        }
+        val directory = File(activity.cacheDir, "replay-shares").apply { mkdirs() }
+        val staleBefore = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+        directory.listFiles()?.filter { it.isFile && it.lastModified() < staleBefore }?.forEach { it.delete() }
+        val image = File(directory, "MichoPlay-Replay-${System.nanoTime()}.png")
+        image.outputStream().use { it.write(bytes) }
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", image)
+        val sharedText = listOf(args.text.trim(), args.url.trim()).filter { it.isNotBlank() }.joinToString("\n\n")
+        activity.runOnUiThread {
+          try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+              type = "image/png"
+              putExtra(Intent.EXTRA_STREAM, uri)
+              putExtra(Intent.EXTRA_TITLE, args.title)
+              putExtra(Intent.EXTRA_SUBJECT, args.title)
+              putExtra(Intent.EXTRA_TEXT, sharedText)
+              clipData = ClipData.newUri(activity.contentResolver, "MichoPlay Replay", uri)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(Intent.createChooser(intent, "Share your Replay"))
+            invoke.resolve()
+          } catch (_: Exception) {
+            invoke.reject("The Android share menu couldn’t open. Save the image instead.")
+          }
+        }
+      } catch (_: Exception) {
+        invoke.reject("The Replay image couldn’t be shared. Try saving it instead.")
       }
     }
   }

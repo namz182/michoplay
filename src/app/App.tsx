@@ -1739,6 +1739,11 @@ export default function App() {
 
   const backActionRef = useRef<() => void>(() => {});
   backActionRef.current = () => {
+      const replay = document.querySelector<HTMLDialogElement>("dialog.replay-dialog[open]");
+      if (replay) {
+        replay.dispatchEvent(new Event("cancel", { cancelable: true }));
+        return;
+      }
       if (confirmationBusy) return;
       if (mobileAboutOpen) { setMobileAboutOpen(false); return; }
       if (mobileLibraryActionsOpen) { setMobileLibraryActionsOpen(false); return; }

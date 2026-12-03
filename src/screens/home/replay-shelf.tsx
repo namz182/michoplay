@@ -3,7 +3,6 @@ import { drawBackgroundObjects } from "../../features/replay/backgroundObjects";
 import { palette } from "../../features/replay/render";
 import type { StoryId } from "../../features/replay/types";
 import { useHorizontalDragScroll } from "../../components/library/useHorizontalDragScroll";
-import { ArrowUpRight } from "lucide-react";
 import "./replay-shelf.css";
 
 export type HomeReplayTarget = "overview" | "songs" | "insights";
@@ -29,11 +28,11 @@ export function HomeReplayShelf({ onOpen, onOpenPage, pending }: { onOpen: (targ
   return (
     <section className="home-replay-shelf" aria-labelledby="home-replay-title">
       <header className="home-replay-heading">
-        <button className="home-replay-page-button" onClick={onOpenPage} aria-label="Open Replay page" title="Open Replay page">
-          <img src="/michoplay-logo.svg" alt="" />
-          <ArrowUpRight size={13} aria-hidden="true" />
-        </button>
+        <img className="home-replay-heading-logo" src="/michoplay-logo.svg" alt="MichoPlay" />
         <h2 id="home-replay-title">Your Replay</h2>
+        <button className="home-replay-page-button home-shelf-action home-shelf-view-all" onClick={onOpenPage} aria-label="Show all Replay stories" title="Show all Replay stories">
+          Show all
+        </button>
       </header>
       <div className="home-replay-cards" ref={drag.scrollRef}
         onPointerDown={drag.onPointerDown} onPointerMove={drag.onPointerMove}
