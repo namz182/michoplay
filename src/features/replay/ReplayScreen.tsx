@@ -32,6 +32,8 @@ import {
 } from "./model";
 import { replayApi } from "./service";
 import { StoryPlayer } from "./StoryPlayer";
+import { drawBackgroundObjects } from "./backgroundObjects";
+import { palette } from "./render";
 import type {
   Period,
   Ranked,
@@ -41,7 +43,18 @@ import type {
 } from "./types";
 import "./replay.css";
 
-const replayFlowerColors = ["#f5c6be", "#f5eee8", "#d8eee4"] as const;
+function ReplayHeroArt() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const context = canvas.current?.getContext("2d");
+    if (!context) return;
+    context.save();
+    context.scale(1, 540 / 960);
+    drawBackgroundObjects(context, "intro", 2, palette, true);
+    context.restore();
+  }, []);
+  return <canvas ref={canvas} className="replay-hero-art" width={540} height={540} aria-hidden="true" />;
+}
 
 function RankList({
   title,
@@ -302,26 +315,7 @@ export function ReplayScreen({
         </div>
       )}
       <section className="replay-hero" aria-busy={loading}>
-        <svg
-          className="replay-flower-art"
-          viewBox="0 0 500 500"
-          aria-hidden="true"
-        >
-          <g transform="translate(250 250)">
-            {Array.from({ length: 8 }, (_, index) => (
-              <path
-                key={index}
-                d="M0 0C-112-35-108-190 0-214 108-190 112-35 0 0Z"
-                transform={`rotate(${index * 45})`}
-                fill={`${replayFlowerColors[index % replayFlowerColors.length]}14`}
-                stroke={replayFlowerColors[index % replayFlowerColors.length]}
-                strokeWidth="2"
-              />
-            ))}
-            <circle r="26" fill="none" stroke="#f5c6be" strokeWidth="2" />
-            <circle r="8" fill="#d8eee4" />
-          </g>
-        </svg>
+        <ReplayHeroArt />
         <div className="replay-hero-copy">
           <h2>
             Play it

@@ -78,27 +78,15 @@
   align-items: center;
   gap: 20px;
   border-radius: 24px;
-  min-height: 400px;
-  padding: 36px;
+  min-height: 320px;
+  padding: clamp(26px, 4vw, 52px);
   overflow: hidden;
   background:
-    radial-gradient(ellipse at 95% 10%, #f5c6be88, transparent 60%),
-    radial-gradient(ellipse at 60% 115%, #d8eee477, transparent 65%),
-    linear-gradient(120deg, #171619, #101514);
+    radial-gradient(ellipse at 90% 8%, #f5c6be9c, transparent 54%),
+    radial-gradient(ellipse at 16% 100%, #d8eee47c, transparent 55%),
+    radial-gradient(ellipse at 75% 85%, #9d7acb38, transparent 48%),
+    linear-gradient(125deg, #171619, #101514 62%, #1d181d);
   box-shadow: inset 0 0 0 1px #f5eee818;
-}
-.replay-flower-art {
-  position: absolute;
-  top: 50%;
-  right: 1%;
-  width: min(54vw, 610px);
-  height: auto;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0.7;
-  transform: translateY(-50%) rotate(-9deg);
-  animation: replay-bloom 28s linear infinite;
-  filter: drop-shadow(0 0 18px #f5c6be50) drop-shadow(0 0 32px #d8eee433);
 }
 .replay-hero::before {
   content: "";
@@ -111,12 +99,21 @@
     radial-gradient(ellipse at 35% 80%, #d8eee42b, transparent 50%);
   animation: replay-atmosphere 16s ease-in-out infinite alternate;
 }
+.replay-hero-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: .92;
+}
 .replay-hero-copy {
   position: relative;
   z-index: 1;
 }
 .replay-hero h2 {
-  font-size: clamp(54px, 7vw, 88px);
+  font-size: clamp(48px, 6vw, 76px);
   font-weight: 900;
   line-height: 0.93;
   letter-spacing: -4px;
@@ -868,8 +865,8 @@
     display: flex;
     flex-direction: column;
     gap: 0;
-    min-height: 520px;
-    padding: 25px 22px 22px;
+    min-height: 320px;
+    padding: 30px 24px;
     border-radius: 19px;
   }
   .replay-hero-copy {
@@ -880,21 +877,15 @@
     z-index: 2;
   }
   .replay-hero h2 {
-    font-size: 58px;
-    letter-spacing: -3px;
-    margin: 0 0 22px;
+    font-size: clamp(46px, 13vw, 58px);
+    letter-spacing: -2.5px;
+    margin: 0 0 20px;
     line-height: 0.94;
   }
   .replay-hero .replay-button {
     font-size: 12px;
     min-height: 42px;
     padding: 11px 17px;
-  }
-  .replay-flower-art {
-    top: 68%;
-    right: -6%;
-    width: min(100vw, 430px);
-    opacity: 0.7;
   }
   .replay-stats {
     grid-template-columns: 1fr 1fr;
@@ -986,10 +977,6 @@
     max-width: calc(100% - 40px);
     bottom: max(8px, env(safe-area-inset-bottom));
   }
-}
-@keyframes replay-bloom {
-  from { transform: translateY(-50%) rotate(-9deg); }
-  to { transform: translateY(-50%) rotate(351deg); }
 }
 @keyframes replay-atmosphere {
   from { transform: translate3d(-2%, 0, 0) rotate(-6deg) scale(1); }
