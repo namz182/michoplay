@@ -340,9 +340,9 @@
   color: var(--replay-mint);
 }
 .replay-milestone {
-  background:
-    radial-gradient(at 90% 10%, #d8eee426, transparent 65%),
-    linear-gradient(135deg, #171619, #171619);
+  background: #171619;
+  border-color: var(--line);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -350,7 +350,7 @@
 .replay-milestone > strong {
   font-size: 46px;
   letter-spacing: -2px;
-  color: var(--replay-mint);
+  color: var(--replay-blush);
   margin-top: 15px;
 }
 .replay-milestone > strong > span {
@@ -358,11 +358,19 @@
   letter-spacing: 0;
 }
 .replay-milestone progress {
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
-  height: 5px;
-  accent-color: var(--replay-mint);
+  height: 7px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: #f5eee821;
   margin: 18px 0;
 }
+.replay-milestone progress::-webkit-progress-bar { border-radius: inherit; background: #f5eee821; }
+.replay-milestone progress::-webkit-progress-value { border-radius: inherit; background: linear-gradient(90deg, var(--replay-blush), var(--replay-cream) 52%, var(--replay-mint)); }
+.replay-milestone progress::-moz-progress-bar { border-radius: inherit; background: linear-gradient(90deg, var(--replay-blush), var(--replay-cream) 52%, var(--replay-mint)); }
 .replay-milestone small {
   font-size: 11px;
   color: var(--muted);
@@ -773,10 +781,18 @@
   font-size: 12px;
 }
 .replay-export-status progress {
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
-  height: 5px;
-  accent-color: #d8eee4;
+  height: 7px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: #f5eee821;
 }
+.replay-export-status progress::-webkit-progress-bar { border-radius: inherit; background: #f5eee821; }
+.replay-export-status progress::-webkit-progress-value { border-radius: inherit; background: linear-gradient(90deg, var(--replay-blush), var(--replay-cream) 52%, var(--replay-mint)); }
+.replay-export-status progress::-moz-progress-bar { border-radius: inherit; background: linear-gradient(90deg, var(--replay-blush), var(--replay-cream) 52%, var(--replay-mint)); }
 .replay-export-status button {
   padding: 5px 12px;
   background: transparent;
