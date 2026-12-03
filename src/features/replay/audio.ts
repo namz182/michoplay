@@ -147,13 +147,18 @@ export class ReplayAudio {
     const track = cue ?? this.trackFor(data, story, index),
       buffer = track && this.buffers.get(track.id);
     if (!buffer) return;
-    this.voice = this.schedule(
-      buffer,
-      this.context.destination,
-      this.context.currentTime + 0.01,
-      elapsed / 1000,
-      (story.duration - elapsed) / 1000,
-    );
+    const source = this.context.createBufferSource();
+    const gain = this.context.createGain();
+    const at = this.context.currentTime + 0.01;
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(gain);
+    gain.connect(this.context.destination);
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(this.volume, at + 0.55);
+    source.start(at, (elapsed / 1000) % buffer.duration);
+    source.onended = () => { source.disconnect(); gain.disconnect(); };
+    this.voice = { source, gain };
   }
   pause(fade = 0.08) {
     if (!this.voice || !this.context) return;

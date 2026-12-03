@@ -204,12 +204,7 @@ export function StoryPlayer({
         if (bar)
           bar.style.transform = `scaleX(${i < index ? 1 : i > index ? 0 : Math.min(1, elapsed.current / story.duration)})`;
       });
-      if (!stopped && !reduce && elapsed.current >= story.duration) {
-        if (index < data.stories.length - 1) setIndex((i) => i + 1);
-        else setFinished(true);
-        return;
-      }
-      if (!stopped && (!reduce || elapsed.current < story.duration))
+      if (!stopped && elapsed.current < story.duration)
         frame = requestAnimationFrame(tick);
     }
     frame = requestAnimationFrame(tick);
