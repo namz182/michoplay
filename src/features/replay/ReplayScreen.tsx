@@ -9,7 +9,6 @@ import {
   Disc3,
   Headphones,
   Play,
-  Pause,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -17,7 +16,7 @@ import {
 } from "lucide-react";
 import { ReplayAudio } from "./audio";
 import { takeReplayPlayback } from "./playbackHandoff";
-import { Cover, useArtwork } from "../../app/Artwork";
+import { Cover } from "../../app/Artwork";
 import {
   dateRange,
   favoriteHour,
@@ -56,7 +55,7 @@ function RankList({
   onPlay: (id: number) => void;
 }) {
   return (
-    <section className="replay-ranking">
+    <section className="replay-ranking" id={kind === "track" ? "replay-top-songs" : undefined}>
       <h2>{title}</h2>
       {items.length ? (
         <ol>
@@ -114,11 +113,11 @@ export function ReplayScreen({
   onSongs,
   tracks,
   currentTrackId,
-  isPlaying,
+  focus,
 }: {
   tracks: ReplayTrack[];
   currentTrackId: number | null;
-  isPlaying: boolean;
+  focus?: "songs" | "insights";
   onPlay: (id: number) => void;
   onPlayTop: (ids: number[]) => void;
   onSongs: () => void;
@@ -210,17 +209,22 @@ export function ReplayScreen({
   }, [confirmClear]);
   const label = periodLabel(period, from, until),
     ready = recap && !loading && !error;
+  const focusedEntry = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!ready || !focus || focusedEntry.current === focus) return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(focus === "songs" ? "replay-top-songs" : "replay-insights");
+      target?.scrollIntoView({ block: "start" });
+      focusedEntry.current = focus;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready, focus]);
   const nextMilestone = milestones.find(
     (value) => value > (recap?.totalPlays ?? 0),
   );
   const soundtrack = recap
     ? localSoundtrack(recap, tracks, currentTrackId)
     : tracks.slice(0, 5);
-  const bannerTrack =
-    (isPlaying
-      ? tracks.find((track) => track.id === currentTrackId)
-      : undefined) ?? soundtrack[0];
-  const bannerArtwork = useArtwork(bannerTrack?.artworkKey);
   function openReplay() {
     if (!recap || !ready) return;
     const data = { ...snapshot(recap, label), soundtrack };
@@ -309,17 +313,7 @@ export function ReplayScreen({
           <button onClick={() => void refresh()}>Try again</button>
         </div>
       )}
-      <section
-        className={`replay-hero ${bannerArtwork ? "has-artwork" : ""}`}
-        aria-busy={loading}
-      >
-        {bannerArtwork && (
-          <img
-            className="replay-banner-background"
-            src={bannerArtwork}
-            alt=""
-          />
-        )}
+      <section className="replay-hero" aria-busy={loading}>
         <svg
           className="replay-flower-art"
           viewBox="0 0 500 500"
@@ -329,9 +323,9 @@ export function ReplayScreen({
             {Array.from({ length: 8 }, (_, index) => (
               <path
                 key={index}
-                d="M0 0C-43-47-48-119 0-214 48-119 43-47 0 0Z"
+                d="M0 0C-112-35-108-190 0-214 108-190 112-35 0 0Z"
                 transform={`rotate(${index * 45})`}
-                fill="none"
+                fill={`${replayFlowerColors[index % replayFlowerColors.length]}14`}
                 stroke={replayFlowerColors[index % replayFlowerColors.length]}
                 strokeWidth="2"
               />
@@ -361,41 +355,6 @@ export function ReplayScreen({
             </button>
           )}
         </div>
-        {bannerTrack ? (
-          <div
-            className={`replay-banner-track ${isPlaying && bannerTrack.id === currentTrackId ? "is-playing" : ""}`}
-          >
-            <Cover
-              keys={[bannerTrack.artworkKey]}
-              className="replay-banner-art"
-            />
-            <div className="replay-banner-song">
-              <strong title={bannerTrack.title}>{bannerTrack.title}</strong>
-              <span>{bannerTrack.artist}</span>
-            </div>
-            <button
-              className="replay-banner-play"
-              aria-label={`${isPlaying && bannerTrack.id === currentTrackId ? "Pause" : "Play"} ${bannerTrack.title}`}
-              onClick={() => onPlay(bannerTrack.id)}
-            >
-              {isPlaying && bannerTrack.id === currentTrackId ? (
-                <Pause size={22} />
-              ) : (
-                <Play size={22} fill="currentColor" />
-              )}
-            </button>
-            <span className="replay-banner-equalizer" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
-            </span>
-          </div>
-        ) : (
-          <div className="replay-banner-empty" aria-hidden="true">
-            <AudioLines size={100} />
-          </div>
-        )}
       </section>
       {!isTauri() && (
         <p className="replay-local-note">
@@ -484,7 +443,7 @@ export function ReplayScreen({
               onPlay={onPlay}
             />
           </div>
-          <div className="replay-insights">
+          <div className="replay-insights" id="replay-insights">
             <section className="replay-rhythm">
               <span className="replay-insight-icon">
                 <AudioLines size={22} />

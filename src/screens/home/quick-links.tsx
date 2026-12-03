@@ -1,7 +1,7 @@
-import { Disc3, Heart, Music2, Repeat2, Youtube } from "lucide-react";
+import { Disc3, Heart, Music2, Youtube } from "lucide-react";
 import { Cover } from "../../app/Artwork";
 
-type Section = "Songs" | "Replay";
+type Section = "Songs";
 
 export function HomeQuickLinks({
   songCount,
@@ -71,17 +71,6 @@ export function HomeQuickLinks({
           </span>
         </button>
       )}
-      <button
-        className="home-quick-card home-replay-link"
-        onClick={() => onNavigate("Replay")}
-      >
-        <span className="home-quick-art">
-          <Repeat2 size={24} />
-        </span>
-        <span>
-          <strong>Replay</strong>
-        </span>
-      </button>
     </div>
   );
 }

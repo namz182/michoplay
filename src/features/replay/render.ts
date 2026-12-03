@@ -1,3 +1,4 @@
+import { drawBackgroundObjects } from "./backgroundObjects";
 import {
   cueForStory,
   favoriteHour,
@@ -98,34 +99,6 @@ function block(
   });
   return Math.min(rows.length, maxLines) * size * 1.15;
 }
-function flower(
-  c: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  r: number,
-  petals: number,
-  rotation: number,
-  color: string,
-  outline = false,
-) {
-  c.save();
-  c.translate(x, y);
-  c.rotate(rotation);
-  c.beginPath();
-  for (let i = 0; i <= 192; i++) {
-    const a = (i / 192) * Math.PI * 2,
-      rad = r * (0.76 + 0.24 * Math.cos(a * petals));
-    if (i === 0) c.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
-    else c.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
-  }
-  c.closePath();
-  c.fillStyle = color;
-  c.strokeStyle = color;
-  c.lineWidth = 2;
-  if (outline) c.stroke();
-  else c.fill();
-  c.restore();
-}
 function art(
   c: CanvasRenderingContext2D,
   images: ArtworkMap,
@@ -170,44 +143,6 @@ function art(
   }
   c.restore();
 }
-function glow(c: CanvasRenderingContext2D, time: number, accent: string) {
-  c.fillStyle = palette.ink;
-  c.fillRect(0, 0, 540, 960);
-  const haze = c.createRadialGradient(430, 250, 0, 430, 250, 540);
-  haze.addColorStop(0, accent + "25");
-  haze.addColorStop(0.5, "#f5c6be18");
-  haze.addColorStop(1, "#09090b00");
-  c.fillStyle = haze;
-  c.fillRect(0, 0, 540, 960);
-  c.save();
-  c.globalCompositeOperation = "screen";
-  for (let side = 0; side < 2; side++) {
-    c.save();
-    c.translate(270, side ? 1000 : -80);
-    c.rotate(-0.3 + Math.sin(time * 0.16 + side) * 0.1);
-    const colors = [palette.blush, palette.mint, palette.cream];
-    for (let i = 0; i < 9; i++) {
-      c.beginPath();
-      c.ellipse(
-        Math.sin(time * 0.2) * 40,
-        0,
-        270 + i * 22,
-        78 + i * 17,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      c.strokeStyle = colors[(i + side) % 4];
-      c.lineWidth = i % 3 === 0 ? 7 : 3;
-      c.globalAlpha = 0.3 + (i % 3) * 0.18;
-      c.shadowBlur = 18;
-      c.shadowColor = colors[(i + side) % 4];
-      c.stroke();
-    }
-    c.restore();
-  }
-  c.restore();
-}
 function gradientNumber(
   c: CanvasRenderingContext2D,
   value: string,
@@ -222,30 +157,24 @@ function gradientNumber(
   font(c, size, 900);
   while (size > 38 && c.measureText(value).width > 456) font(c, --size, 900);
   c.fillStyle = gradient;
-  c.fillText(value, 42, y);
+  c.save(); c.textAlign = "center"; c.fillText(value, 270, y); c.restore();
 }
-function nowPlaying(
-  c: CanvasRenderingContext2D,
-  cue: ReplayTrack | undefined,
-  images: ArtworkMap,
-  time: number,
-) {
+function centered(c: CanvasRenderingContext2D, value: string, y: number, size: number, color = palette.cream, width = 452, maxLines = 3, weight = 900) {
+  c.save(); c.textAlign = "center";
+  const height = block(c, value, 270, y, size, color, width, maxLines, weight);
+  c.restore(); return height;
+}
+function nowPlaying(c: CanvasRenderingContext2D, cue: ReplayTrack | undefined, time: number) {
   if (!cue) return;
-  c.save();
-  const gradient = c.createLinearGradient(0, 780, 0, 960);
-  gradient.addColorStop(0, "#09090b00");
-  gradient.addColorStop(0.3, "#09090bd9");
-  gradient.addColorStop(1, "#09090b");
-  c.fillStyle = gradient;
-  c.fillRect(0, 780, 540, 180);
-  art(c, images, cue.artworkKey, 42, 836, 65);
-  const used = block(c, cue.title, 124, 842, 20, palette.cream, 337, 3, 750);
-  text(c, cue.artist, 124, 842 + used + 8, 15, "#e8e1dc", 500, 337);
-  for (let i = 0; i < 4; i++) {
-    const height = 7 + (Math.sin(time * 5 + i * 1.4) + 1) * 7;
-    c.fillStyle = palette.mint;
-    c.fillRect(477 + i * 5, 875 - height, 3, height);
+  c.save(); c.fillStyle = "#101112b8";
+  c.beginPath(); c.roundRect(78, 94, 384, 55, 22); c.fill();
+  c.fillStyle = palette.mint;
+  for (let i = 0; i < 3; i++) {
+    const height = 6 + (Math.sin(time * 5 + i * 1.4) + 1) * 6;
+    c.fillRect(94 + i * 5, 128 - height / 2, 3, height);
   }
+  c.textAlign = "center";
+  block(c, `${cue.title} · ${cue.artist}`, 283, 117, 15, palette.cream, 320, 2, 700);
   c.restore();
 }
 export function storyDescription(story: Story, data: ReplaySnapshot) {
@@ -299,130 +228,51 @@ export function drawStory(
     accent = accents[story.id];
   c.save();
   c.scale(canvas.width / 540, canvas.height / 960);
-  glow(c, drift, accent);
+  drawBackgroundObjects(c, story.id, t, palette, reduce);
   // Carry MichoPlay's real app logo and wordmark into previews and exports.
-  if (images.has(REPLAY_LOGO_KEY)) art(c, images, REPLAY_LOGO_KEY, 42, 42, 42);
+  if (images.has(REPLAY_LOGO_KEY)) art(c, images, REPLAY_LOGO_KEY, 183, 37, 34);
   else {
     c.fillStyle = palette.mint;
     for (let i = 0; i < 5; i++)
-      c.fillRect(49 + i * 5, 57 - (i % 3) * 3, 2, 8 + (i % 3) * 5);
+      c.fillRect(188 + i * 5, 50 - (i % 3) * 3, 2, 8 + (i % 3) * 5);
   }
-  text(c, "MichoPlay", 96, 72, 20, palette.cream, 750, 200);
+  text(c, "MichoPlay", 228, 61, 18, palette.cream, 800, 155);
+  c.save();
+  c.globalAlpha = reduce ? 1 : ease(t / .65);
   switch (story.id) {
     case "intro": {
-      if (cue?.artworkKey) {
-        c.save();
-        c.globalAlpha = 0.42;
-        art(c, images, cue.artworkKey, 165, 195, 290);
-        c.restore();
-      }
-      for (let i = 0; i < 5; i++) {
-        c.save();
-        c.globalAlpha = 0.13;
-        flower(
-          c,
-          270,
-          402,
-          150 + i * 28,
-          7,
-          drift * 0.08 + i * 0.3,
-          accent,
-          true,
-        );
-        c.restore();
-      }
-      c.save();
-      c.globalAlpha = enter;
-      c.translate(0, (1 - enter) * 28);
-      text(c, "PLAY IT", 42, 380, 80);
-      text(c, "BACK.", 42, 468, 105, accent);
+      c.save(); c.translate(270, 365 + (reduce ? 0 : Math.sin(drift * .8) * 10));
+      const halo = c.createRadialGradient(0, 0, 30, 0, 0, 130);
+      halo.addColorStop(0, palette.mint + "80"); halo.addColorStop(1, palette.blush + "00");
+      c.fillStyle = halo; c.fillRect(-130, -130, 260, 260);
+      if (images.has(REPLAY_LOGO_KEY)) art(c, images, REPLAY_LOGO_KEY, -80, -80, 160, true);
+      else { c.fillStyle = palette.mint; c.beginPath(); c.arc(0, 0, 55, 0, Math.PI * 2); c.fill(); }
       c.restore();
-      text(c, number(r.totalPlays), 42, 637, 66, accent);
-      text(
-        c,
-        r.totalPlays === 1 ? "play" : "plays",
-        42,
-        676,
-        24,
-        palette.cream,
-        600,
-      );
+      centered(c, "Your music. Your story.", 526 + (1 - enter) * 20, 52, palette.cream, 440, 2);
+      centered(c, `${number(r.totalPlays)} plays. All yours.`, 665, 22, palette.blush, 440, 1, 750);
       break;
     }
     case "minutes": {
-      block(
-        c,
-        "You made time\nfor music.".replace("\n", " "),
-        42,
-        240,
-        49,
-        palette.cream,
-        430,
-        2,
-      );
-      gradientNumber(
-        c,
-        number(Math.floor(minutes(r) * enter)),
-        494,
-        142,
-        accent,
-      );
-      text(c, "minutes", 42, 552, 39);
-      text(
-        c,
-        `${r.activity.length} ${r.activity.length === 1 ? "day" : "days"} of listening`,
-        42,
-        638,
-        23,
-        "#e8e1dc",
-        500,
-      );
-      c.save();
-      c.strokeStyle = accent;
-      c.shadowBlur = 15;
-      c.shadowColor = accent;
-      c.lineWidth = 2;
-      c.beginPath();
-      for (let x = 0; x <= 456; x++) {
-        const y =
-          724 + Math.sin(x * 0.035 - drift * 2) * Math.sin(x * 0.012) * 24;
-        if (!x) c.moveTo(42, y);
-        else c.lineTo(42 + x, y);
-      }
-      c.stroke();
-      c.restore();
+      centered(c, "You made time for music.", 320, 43, palette.blush, 440, 2);
+      gradientNumber(c, number(Math.floor(minutes(r) * enter)), 535, 146, palette.mint);
+      centered(c, "minutes of music.", 589, 29, palette.mint, 440, 1);
+      centered(c, `Across ${r.activity.length} ${r.activity.length === 1 ? "day" : "days"} of listening.`, 663, 19, palette.cream, 440, 2, 650);
       break;
     }
     case "tracks": {
-      text(c, "Your top song.", 42, 205, 43);
-      r.topTracks
-        .slice(0, 3)
-        .reverse()
-        .forEach((track, reverse) => {
-          const i = Math.min(2, r.topTracks.length - 1) - reverse;
-          c.save();
-          c.translate(270, 410 + (1 - enter) * 25);
-          c.rotate((i - 1) * 0.13 + Math.sin(drift * 0.55 + i) * 0.014);
-          art(c, images, track.artworkKey, -128 + i * 16, -128 - i * 13, 256);
-          c.restore();
-        });
       const top = r.topTracks[0];
-      if (top) {
-        const used = block(c, top.name, 42, 626, 40, palette.cream, 456, 3);
-        text(
-          c,
-          `${number(top.plays)} plays`,
-          42,
-          Math.min(785, 626 + used + 20),
-          22,
-          accent,
-          600,
-        );
-      }
+      const artworkKey = top?.artworkKey ?? cue?.artworkKey ?? null;
+      const arrival = reduce ? 1 : ease(t / .9);
+      c.save(); c.globalAlpha *= arrival;
+      art(c, images, artworkKey, 48, 206 + (1 - arrival) * 24, 444);
+      c.restore();
+      centered(c, "The song you kept coming back to", 705, 22, palette.blush, 444, 2, 800);
+      const used = centered(c, top?.name ?? cue?.title ?? "Your next favorite is waiting.", 762, 36, palette.blush, 450, 2);
+      centered(c, top ? `${top.artist} · ${number(top.plays)} plays` : cue?.artist ?? "", 770 + used, 19, palette.cream, 440, 2, 650);
       break;
     }
     case "artists": {
-      text(c, "Your top artist.", 42, 205, 42);
+      centered(c, "The artist in your orbit.", 211, 34, palette.mint, 440, 2);
       const top = r.topArtists[0];
       c.save();
       c.translate(270, 420);
@@ -437,38 +287,27 @@ export function drawStory(
       if (top) art(c, images, top.artworkKey, 173, 323, 194, true);
       r.topArtists.slice(1, 5).forEach((artist, i) => {
         const a = (i * Math.PI) / 2 + drift * 0.14;
+        const spread = reduce ? 1 : ease((t - .1) / .8);
         art(
           c,
           images,
           artist.artworkKey,
-          270 + Math.cos(a) * 178 - 31,
-          420 + Math.sin(a) * 120 - 31,
+          270 + Math.cos(a) * 178 * spread - 31,
+          420 + Math.sin(a) * 120 * spread - 31,
           62,
           true,
         );
       });
       if (top) {
-        const used = block(c, top.name, 42, 654, 44, palette.cream, 456, 2);
-        text(
-          c,
-          `${number(top.plays)} plays`,
-          42,
-          654 + used + 22,
-          22,
-          accent,
-          600,
-        );
+        const used = centered(c, top.name, 669, 44, palette.blush, 450, 2);
+        centered(c, `${number(top.plays)} plays`, 675 + used + 22, 22, palette.mint, 440, 1, 700);
       } else
-        block(c, "Artist tags will bring this story to life.", 42, 650, 32);
+        centered(c, "Your artists will find their place here.", 660, 30);
       break;
     }
     case "genres": {
-      text(c, "Your spectrum.", 42, 205, 44);
-      c.save();
-      c.globalAlpha = 0.13;
-      flower(c, 430, 320, 180, 6, drift * 0.08, accent);
-      c.restore();
-      r.topGenres.forEach((genre, i) => {
+      centered(c, "Your music has many colors.", 214, 35, palette.mint, 440, 2);
+      r.topGenres.slice(0, 5).forEach((genre, i) => {
         const y = 324 + i * 87;
         const p = reduce ? 1 : ease((t - [0, 0.08, 0.14, 0.19, 0.23][i]) / 0.9);
         text(c, genre.name, 42, y, 24, palette.cream, 750, 350);
@@ -486,7 +325,7 @@ export function drawStory(
         gradient.addColorStop(0, i % 2 ? palette.blush : accent);
         gradient.addColorStop(1, palette.blush);
         c.fillStyle = gradient;
-        c.shadowBlur = 10;
+        c.shadowBlur = 0;
         c.shadowColor = accent;
         c.beginPath();
         c.roundRect(
@@ -507,8 +346,8 @@ export function drawStory(
       break;
     }
     case "habits": {
-      text(c, "Your rhythm.", 42, 205, 45);
-      text(c, `${r.activity.length} listening days`, 42, 258, 22, accent, 600);
+      centered(c, "You found your rhythm.", 214, 35, palette.blush, 440, 2);
+      centered(c, `${r.activity.length} listening days`, 280, 22, palette.mint, 440, 1, 650);
       const values = new Map(
           r.activity.map((day) => [day.day, day.listenedMs]),
         ),
@@ -523,39 +362,43 @@ export function drawStory(
           value = values.get(day) ?? 0;
         c.save();
         c.fillStyle = value ? accent : "#ffffff";
-        c.globalAlpha = value ? 0.25 + (0.75 * value) / max : 0.08;
+        const reveal = reduce ? 1 : ease((t - Math.floor(i / 7) * .025) / .7);
+        c.globalAlpha = (value ? .25 + (.75 * value) / max : .08) * reveal;
         c.beginPath();
         c.roundRect(42 + Math.floor(i / 7) * 38, 327 + (i % 7) * 35, 29, 27, 5);
         c.fill();
         c.restore();
       }
-      text(c, favoriteHour(r), 42, 678, 55, accent);
-      text(
-        c,
-        `${r.longestStreak}-day longest streak`,
-        42,
-        737,
-        24,
-        palette.cream,
-        600,
-      );
+      centered(c, r.totalListenedMs ? favoriteHour(r) : "Your rhythm awaits", 691, 45, palette.mint, 440, 2);
+      centered(c, `${r.longestStreak}-day longest streak`, 765, 24, palette.cream, 440, 1, 700);
       break;
     }
     case "personality": {
       const p = personality(r);
-      c.save();
-      c.shadowColor = accent;
-      c.shadowBlur = 35;
-      flower(c, 270, 390, 159, p.shape, drift * 0.08, accent);
+      // A fingerprint made from open curves; data changes its spacing and cadence.
+      c.save(); c.translate(270, 385); c.rotate(-.18);
+      c.lineCap = "round";
+      for (let i = 0; i < 16; i++) {
+        const radius = 25 + i * 9;
+        c.strokeStyle = i % 3 === 0 ? palette.mint : accent;
+        c.globalAlpha = .4 + (i % 3) * .2;
+        c.lineWidth = i % 4 === 0 ? 5 : 2;
+        c.beginPath();
+        for (let step = 0; step <= 64; step++) {
+          const angle = .4 + step / 64 * Math.PI * 1.65 * (reduce ? 1 : ease(t / 1.1));
+          const x = Math.cos(angle) * radius + Math.sin(angle * 2 + drift * .5) * p.shape;
+          const y = Math.sin(angle) * radius * 1.1;
+          if (!step) c.moveTo(x, y); else c.lineTo(x, y);
+        }
+        c.stroke();
+      }
       c.restore();
-      flower(c, 270, 390, 98, p.shape, -drift * 0.1, palette.ink);
-      flower(c, 270, 390, 38, p.shape, drift * 0.15, palette.mint);
-      const used = block(c, p.name, 42, 638, 47, palette.cream, 456, 2);
-      block(c, p.description, 42, 638 + used + 30, 21, "#e8e1dc", 456, 2, 500);
+      const used = centered(c, p.name, 650, 44, palette.blush, 450, 2);
+      centered(c, p.description, 660 + used + 30, 21, palette.cream, 440, 3, 650);
       break;
     }
     case "milestones": {
-      text(c, "Making waves.", 42, 215, 45);
+      centered(c, "Small plays. Lasting echoes.", 240, 37, palette.blush, 440, 2);
       for (let i = 0; i < 7; i++) {
         const radius = 35 + ((i * 33 + drift * 20) % 235);
         c.save();
@@ -574,21 +417,13 @@ export function drawStory(
         128,
         accent,
       );
-      text(c, "plays", 42, 532, 35);
-      text(
-        c,
-        `${number(r.discoveredTracks)} songs discovered`,
-        42,
-        696,
-        27,
-        palette.cream,
-        700,
-      );
+      centered(c, "plays", 545, 35, palette.mint, 440, 1);
+      centered(c, `${number(r.discoveredTracks)} songs discovered`, 716, 27, palette.cream, 440, 2, 750);
       break;
     }
     case "summary": {
-      text(c, "My Replay.", 42, 228, 64);
-      text(c, data.label, 42, 272, 19, "#e8e1dc", 500);
+      centered(c, "This sounds like you.", 220, 42, palette.blush, 450, 2);
+      centered(c, data.label, 318, 19, palette.cream, 440, 1, 650);
       [
         [number(minutes(r)), "minutes"],
         [number(r.uniqueTracks), "songs"],
@@ -609,6 +444,7 @@ export function drawStory(
       break;
     }
   }
-  nowPlaying(c, cue, images, drift);
+  c.restore();
+  nowPlaying(c, cue, drift);
   c.restore();
 }

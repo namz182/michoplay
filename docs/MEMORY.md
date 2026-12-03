@@ -79,3 +79,11 @@ Installed Rust stable 1.99.0 under the user profile with rustup and set it as th
 ### 2026-12-02 — Replay uses native sessions and a shared scene renderer
 
 Implemented always-available Replay with a Rust-owned SQLite ledger, a bounded persistence worker, an always-available nine-scene sequence, and portrait PNG/video export with optional local soundtrack excerpts and fades. The full-window story player uses MichoPlay's blush, cream, and mint palette, the logo asset and wordmark, current local metadata/artwork, and export actions at the end. Existing aggregate play counts are not treated as dated history. Legacy Recently Played data stays separate. Platform acceptance remains documented in [REPLAY.md](REPLAY.md); no production build or installer was run.
+
+### 2026-12-03 — Replay mobile audio and floral motion
+
+Replay now reads native PCM samples directly into Web Audio buffers and prepares excerpts without awaiting a potentially suspended context. A Start music action handles suspended WebViews, and Android media playback is enabled after asynchronous preparation. The page uses a rotating flower without the album-art player card. Preview canvases use display-sized buffers and cached gradient layers at 30 fps; exports retain full resolution. Physical Android validation remains pending because no device was connected; no production build was run.
+
+Replay now uses the supplied visual references as a guide for dark grain, broad diffused glow fields, centered heavy type, a large featured-song cover, and a top playing banner. MichoPlay's logo and blush/cream/mint palette remain shared by the preview and exports. Glow and grain textures are cached, the nine scenes use distinct placements and motion, and reduced motion stays static. Browser scene checks and TypeScript pass; no production build was run.
+
+Home's small Replay shortcut was replaced with a three-card Your Replay shelf below the library shortcuts. Covers use static story background frames; mobile scrolls horizontally and desktop shows a row. Top songs and rhythm deep-link to the relevant sections after recap data loads. No additional story locks or chapter grid were introduced.

@@ -4220,9 +4220,9 @@ export default function App() {
               <>
                 {page.section === "Replay" ? (
                   <ReplayScreen
+                    focus={page.replayFocus}
                     tracks={availableTracks}
                     currentTrackId={player.currentTrackId}
-                    isPlaying={player.isPlaying}
                     onPlay={(id) => {
                       const track = trackMap.get(id);
                       if (track && !hiddenTrackSet.has(id)) playCollection(track, availableTracks);
@@ -5024,6 +5024,7 @@ export default function App() {
                         navigate={(section) => {
                           navigate({ section });
                         }}
+                        openReplay={(target) => navigate({ section: "Replay", replayFocus: target === "overview" ? undefined : target })}
                         openYoutube={openYoutubePage}
                         openSpotify={openSpotifyPage}
                         openFavorites={() => navigate({ section: "Favorites" })}

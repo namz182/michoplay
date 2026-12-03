@@ -4,6 +4,8 @@ import { Cover } from "../../app/Artwork";
 import { Empty } from "../../components/EmptyState";
 import { useHorizontalDragScroll } from "../../components/library/useHorizontalDragScroll";
 import { HomeQuickLinks } from "./quick-links";
+import { HomeReplayShelf } from "./replay-shelf";
+import type { HomeReplayTarget } from "./replay-shelf";
 
 type Collection = {
   key: string;
@@ -35,6 +37,7 @@ export function HomeScreen({
   folders,
   isScanning,
   navigate,
+  openReplay,
   openYoutube,
   openSpotify,
   favoriteCount,
@@ -50,6 +53,7 @@ export function HomeScreen({
   folders: Collection[];
   isScanning: boolean;
   navigate: (section: Section) => void;
+  openReplay: (target: HomeReplayTarget) => void;
   openYoutube: () => void;
   openSpotify?: () => void;
   favoriteCount: number;
@@ -93,6 +97,7 @@ export function HomeScreen({
         favoriteCount={favoriteCount}
         onFavorites={openFavorites}
       />
+      <HomeReplayShelf onOpen={openReplay} />
       <HomeArtShelf
         title="Folders"
         items={folderItems}

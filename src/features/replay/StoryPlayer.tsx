@@ -55,6 +55,7 @@ export function StoryPlayer({
     [hidden, setHidden] = useState(document.hidden),
     [finished, setFinished] = useState(false),
     [ready, setReady] = useState(false),
+    [audioRunning, setAudioRunning] = useState(audio.context?.state === "running"),
     [exporting, setExporting] = useState(false),
     [progress, setProgress] = useState(0),
     [notice, setNotice] = useState(""),
@@ -66,7 +67,16 @@ export function StoryPlayer({
       audio.trackFor(data, story, index) ??
       data.soundtrack?.[index % (data.soundtrack.length || 1)];
   const stopped =
-    paused || holding || hidden || exporting || finished || !ready;
+    paused || holding || hidden || exporting || finished || !ready ||
+    (audio.available.length > 0 && !audioRunning);
+  useEffect(() => {
+    const context = audio.context;
+    if (!context) return;
+    const update = () => setAudioRunning(context.state === "running");
+    context.addEventListener("statechange", update);
+    update();
+    return () => context.removeEventListener("statechange", update);
+  }, [audio]);
   useEffect(() => {
     clearTimeout(disposeTimer.current);
     const before = document.activeElement as HTMLElement | null;
@@ -83,6 +93,20 @@ export function StoryPlayer({
     };
   }, [audio]);
   useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const resize = () => {
+      const bounds = element.getBoundingClientRect();
+      // Keep preview work proportional to its display size. Export retains 1080 × 1920.
+      const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+      element.width = Math.max(270, Math.min(810, Math.round(bounds.width * ratio)));
+      element.height = Math.round(element.width * 16 / 9);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(element); resize();
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
     let active = true;
     void Promise.all([loadArtwork(data), audio.prepare(data.soundtrack ?? [])])
       .then(([art]) => {
@@ -91,8 +115,14 @@ export function StoryPlayer({
         setReady(true);
         if (data.soundtrack?.length && !audio.available.length)
           setNotice(
-            "These local songs couldn’t be prepared. You can continue without sound.",
+            audio.failure
+              ? `Replay couldn’t play a local song: ${audio.failure}`
+              : "Replay couldn’t prepare a local song. You can continue without sound.",
           );
+        else if (audio.available.length && audio.context?.state !== "running")
+          setNotice("Tap Start music to begin your Replay.");
+        else if (audio.handoffFailed)
+          setNotice("Replay is playing, but the main player couldn’t be paused.");
       })
       .catch(() => {
         if (active) {
@@ -120,15 +150,17 @@ export function StoryPlayer({
   }, [finished]);
   useEffect(() => {
     let frame = 0;
+    let lastPaint = -Infinity;
     previousTime.current = 0;
     function tick(now: number) {
       const delta = previousTime.current
-        ? Math.min(100, now - previousTime.current)
+        ? Math.max(0, now - previousTime.current)
         : 0;
       previousTime.current = now;
       if (!stopped)
         elapsed.current = Math.min(story.duration, elapsed.current + delta);
-      if (canvas.current)
+      if (canvas.current && (now - lastPaint >= 1000 / 30 || stopped)) {
+        lastPaint = now;
         drawStory(
           canvas.current,
           data,
@@ -138,6 +170,7 @@ export function StoryPlayer({
           reduce,
           cue,
         );
+      }
       progressBars.current.forEach((bar, i) => {
         if (bar)
           bar.style.transform = `scaleX(${i < index ? 1 : i > index ? 0 : Math.min(1, elapsed.current / story.duration)})`;
@@ -171,6 +204,7 @@ export function StoryPlayer({
   async function toggleSound() {
     try {
       await audio.unlock();
+      setNotice("");
       setMuted((value) => !value);
     } catch {
       setNotice("Sound couldn’t be started. Try again.");
@@ -230,7 +264,7 @@ export function StoryPlayer({
   return createPortal(
     <dialog
       ref={dialog}
-      className={`replay-dialog${finished ? " is-finished" : ""}`}
+      className={`replay-dialog${finished ? " is-finished" : ""}${stopped ? " is-stopped" : ""}`}
       aria-label="MichoPlay Replay story player"
       onCancel={(event) => {
         event.preventDefault();
@@ -256,13 +290,6 @@ export function StoryPlayer({
         }
       }}
     >
-      {cue?.artworkKey && images.current.get(cue.artworkKey)?.src && (
-        <img
-          className="replay-immersive-art"
-          src={images.current.get(cue.artworkKey)!.src}
-          alt=""
-        />
-      )}
       <div className="replay-immersive-glow" aria-hidden="true" />
       <div className="replay-player-shell">
         <header className="replay-player-toolbar">
@@ -493,6 +520,16 @@ export function StoryPlayer({
               Watch again
             </button>
           </section>
+        )}
+        {ready && audio.available.length > 0 && audio.context?.state !== "running" && (
+          <button className="replay-button replay-start-music" onClick={async () => {
+            try {
+              await audio.unlock();
+              setMuted(false);
+              setNotice("");
+              if (!stopped) audio.play(data, story, index, elapsed.current);
+            } catch { setNotice("Tap Start music again to enable audio."); }
+          }}><Volume2 size={18} />Start music</button>
         )}
         <p className="replay-player-notice" role="status">
           {notice}

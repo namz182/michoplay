@@ -1,5 +1,6 @@
 import { replayApi } from "./service";
 import { cueForStory } from "./model";
+import { decodeReplayPcm } from "./pcm";
 import type { ReplaySnapshot, ReplayTrack, Story } from "./types";
 
 type Voice = { source: AudioBufferSourceNode; gain: GainNode };
@@ -12,10 +13,10 @@ export class ReplayAudio {
   private voice?: Voice;
   private disposed = false;
   private handoff?: Promise<() => Promise<void>>;
-  private activation: Promise<void>;
+  handoffFailed = false;
   private volume: number;
-  private handoffFailed = false;
   private preparation?: Promise<void>;
+  failure: string | null = null;
   constructor(volume = 0.75, takePlayback?: PlaybackHandoff) {
     this.volume = Math.min(1, Math.max(0, volume));
     try {
@@ -24,8 +25,13 @@ export class ReplayAudio {
       this.context = null;
     }
     // Constructed and resumed directly in the Watch click handler, preserving user activation.
-    this.activation =
-      this.context?.resume().catch(() => {}) ?? Promise.resolve();
+    void (
+      this.context?.resume().catch((error: unknown) => {
+        this.failure =
+          error instanceof Error
+            ? error.message
+            : "Replay audio could not start in this WebView.";
+      }) ?? Promise.resolve());
     if (takePlayback)
       this.handoff = takePlayback().catch(() => {
         this.handoffFailed = true;
@@ -36,9 +42,13 @@ export class ReplayAudio {
     return (this.preparation ??= this.load(tracks));
   }
   private async load(tracks: ReplayTrack[]) {
-    await this.activation;
+    // Preparing PCM must not wait on a suspended WebView audio context.
     await this.handoff;
-    if (!this.context || this.disposed || this.handoffFailed) return;
+    if (!this.context) {
+      this.failure = "Replay audio is not supported in this WebView.";
+      return;
+    }
+    if (this.disposed) return;
     const queue = [...tracks];
     const worker = async () => {
       while (queue.length && !this.disposed) {
@@ -46,18 +56,27 @@ export class ReplayAudio {
         try {
           const base64 = await replayApi.excerpt(track.id);
           if (this.disposed) return;
-          const bytes = Uint8Array.from(atob(base64), (char) =>
-            char.charCodeAt(0),
-          );
-          const buffer = await this.context!.decodeAudioData(bytes.buffer);
+          const binary = atob(base64);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          const buffer = decodeReplayPcm(this.context!, bytes.buffer);
           if (!this.disposed && buffer.duration > 0.05)
             this.buffers.set(track.id, buffer);
-        } catch {
-          /* Missing or unreadable local songs are omitted, never replaced with generated sound. */
+        } catch (error) {
+          if (!this.failure) {
+            this.failure =
+              error instanceof Error
+                ? error.message
+                : typeof error === "string"
+                  ? error
+                  : `Could not prepare “${track.title}”.`;
+          }
         }
       }
     };
-    await Promise.all([worker(), worker()]);
+    // Keep IPC and PCM allocation bounded on mobile.
+    await worker();
+    void this.unlock().catch(() => {});
     this.tracks = tracks.filter((track) => this.buffers.has(track.id));
   }
   get available() {
@@ -68,6 +87,7 @@ export class ReplayAudio {
   }
   async unlock() {
     if (this.context?.state === "suspended") await this.context.resume();
+    if (this.context?.state === "running" && this.tracks.length) this.failure = null;
   }
   private schedule(
     buffer: AudioBuffer,
