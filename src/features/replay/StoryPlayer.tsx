@@ -70,7 +70,6 @@ export function StoryPlayer({
     [artRevision, setArtRevision] = useState(0),
     [firstPlayable, setFirstPlayable] = useState<number | undefined>(undefined),
     [surfaceRevision, setSurfaceRevision] = useState(0),
-    [loadingStatus, setLoadingStatus] = useState("Preparing your local music"),
     [audioRunning, setAudioRunning] = useState(audio.context?.state === "running"),
     [exporting, setExporting] = useState(false),
     [progress, setProgress] = useState(0),
@@ -143,7 +142,6 @@ export function StoryPlayer({
     artworkTask.current = assets;
     const prepared = () => {
       if (!active) return;
-      setLoadingStatus(audio.status);
       if (audio.available.length) {
         setFirstPlayable(audio.available[0].id);
         setReady(true);
@@ -458,7 +456,7 @@ export function StoryPlayer({
             ))}
           </div>
           {!ready && (
-            <ReplayLoadingScreen status={loadingStatus} reduced={reduce} onContinue={() => {
+            <ReplayLoadingScreen reduced={reduce} onContinue={() => {
               setMuted(true); setReady(true); setNotice("Music muted. You can turn it on when it’s ready.");
             }} />
           )}

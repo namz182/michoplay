@@ -617,12 +617,12 @@
 .replay-loading-content h2 { margin: 0; color: #f5eee8; font-size: clamp(27px, 4.3dvh, 42px); font-weight: 850; letter-spacing: -1.4px; line-height: 1.08; }
 .replay-loading-content h2 span { color: #d8eee4; }
 .replay-loading-content > p { margin: 0; color: #d8d2ce; font-size: clamp(13px, 1.8dvh, 16px); line-height: 1.65; }
-.replay-loading-dots { display: flex; gap: 7px; margin-top: 12px; }
+.replay-loading-progress { display: grid; justify-items: center; gap: 8px; min-height: 42px; margin-top: 4px; color: #c5c0bf; font-size: 12px; }
+.replay-loading-dots { display: flex; gap: 7px; }
 .replay-loading-dots i { width: 6px; height: 6px; border-radius: 50%; background: #f5c6be; animation: replay-ready-dot 1.4s ease-in-out infinite alternate; }
 .replay-loading-dots i:nth-child(2) { background: #f5eee8; animation-delay: .18s; }
 .replay-loading-dots i:nth-child(3) { background: #d8eee4; animation-delay: .3s; }
-.replay-loading-content > .replay-loading-status { min-height: 21px; color: #b7b5af; font-size: 12px; }
-.replay-dialog button.replay-loading-continue { margin-top: 10px; padding: 10px 15px; border: 1px solid #f5eee836; border-radius: 24px; background: #10111288; color: #f5eee8; font: inherit; font-size: 12px; }
+.replay-dialog button.replay-loading-continue { margin-top: 0; padding: 6px 10px; border: 0; border-radius: 18px; background: #10111255; color: #c9c4c2; font: inherit; font-size: 11px; }
 @keyframes replay-ready-breathe { from { transform: scale(.96); opacity: .75; } to { transform: scale(1.04); opacity: 1; } }
 @keyframes replay-ready-dot { from { transform: translateY(2px); opacity: .35; } to { transform: translateY(-3px); opacity: 1; } }
 .replay-player-notice {

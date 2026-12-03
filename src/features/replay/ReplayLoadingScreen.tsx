@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { drawBackgroundObjects } from "./backgroundObjects";
 import { palette } from "./render";
 
-export function ReplayLoadingScreen({ status, reduced, onContinue }: { status: string; reduced: boolean; onContinue: () => void }) {
+export function ReplayLoadingScreen({ reduced, onContinue }: { reduced: boolean; onContinue: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const surface = canvas.current;
@@ -36,9 +36,9 @@ export function ReplayLoadingScreen({ status, reduced, onContinue }: { status: s
       <div className="replay-loading-content">
         <div className="replay-loading-logo"><img src="/michoplay-logo.svg" alt="MichoPlay" /></div>
         <h2>Getting your<br /><span>Replay ready.</span></h2>
-        <p>We’re bringing your music and<br />favorite moments together.</p>
-        <div className="replay-loading-dots" aria-hidden="true"><i /><i /><i /></div>
-        <p className="replay-loading-status" role="status">{status}</p>
+        <div className="replay-loading-progress" role="status" aria-label="Getting your Replay ready">
+          <div className="replay-loading-dots" aria-hidden="true"><i /><i /><i /></div>
+        </div>
         <button className="replay-loading-continue" onClick={onContinue}>Continue without music</button>
       </div>
     </section>
