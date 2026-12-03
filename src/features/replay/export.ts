@@ -3,8 +3,9 @@ import { api } from "../../lib/api";
 import { drawStory, REPLAY_LOGO_KEY } from "./render";
 import type { ArtworkMap } from "./render";
 import type { ReplaySnapshot, Story } from "./types";
+import { withReplayTimeout } from "./loading";
 
-export async function loadArtwork(data: ReplaySnapshot): Promise<ArtworkMap> {
+export async function loadArtwork(data: ReplaySnapshot, onUpdate?: (images: ArtworkMap) => void): Promise<ArtworkMap> {
   const keys = [
     ...new Set(
       [
@@ -19,8 +20,9 @@ export async function loadArtwork(data: ReplaySnapshot): Promise<ArtworkMap> {
   const logo = new Image();
   logo.src = "/michoplay-logo.svg";
   try {
-    await logo.decode();
+    await withReplayTimeout(logo.decode(), 1500, "Logo preparation timed out.");
     images.set(REPLAY_LOGO_KEY, logo);
+    onUpdate?.(images);
   } catch {
     // The wordmark and a vector fallback remain visible if the public logo is unavailable.
   }
@@ -36,8 +38,9 @@ export async function loadArtwork(data: ReplaySnapshot): Promise<ArtworkMap> {
       if (!url?.startsWith("data:image/")) return;
       const img = new Image();
       img.src = url;
-      await img.decode();
+      await withReplayTimeout(img.decode(), 2500, "Artwork preparation timed out.");
       images.set(key, img);
+      onUpdate?.(images);
     }),
   );
   return images;
@@ -120,6 +123,8 @@ export function exportVideo(
     if (audio) {
       mix = audio.createMix(data, stories);
       mix.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
+      const firstIndex = Math.max(0, data.stories.findIndex(story => story.id === stories[0].id));
+      drawStory(canvas, data, stories[0], 0, images, reduce, mix.trackFor(stories[0], firstIndex));
     }
   } catch (error) {
     stream.getTracks().forEach((track) => track.stop());
@@ -213,7 +218,7 @@ export function exportVideo(
           time,
           images,
           reduce,
-          audio?.trackFor(data, selected, index),
+          mix?.trackFor(selected, index),
         );
         onProgress(elapsed / duration);
         lastPaint = now;

@@ -113,11 +113,9 @@ export function ReplayScreen({
   onSongs,
   tracks,
   currentTrackId,
-  focus,
 }: {
   tracks: ReplayTrack[];
   currentTrackId: number | null;
-  focus?: "songs" | "insights";
   onPlay: (id: number) => void;
   onPlayTop: (ids: number[]) => void;
   onSongs: () => void;
@@ -159,7 +157,7 @@ export function ReplayScreen({
     } catch (error) {
       if (id === revision.current)
         setError(
-          typeof error === "string"
+          error instanceof Error ? error.message : typeof error === "string"
             ? error
             : "Your Replay couldn’t be loaded. Check app storage and try again.",
         );
@@ -209,16 +207,6 @@ export function ReplayScreen({
   }, [confirmClear]);
   const label = periodLabel(period, from, until),
     ready = recap && !loading && !error;
-  const focusedEntry = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!ready || !focus || focusedEntry.current === focus) return;
-    const frame = requestAnimationFrame(() => {
-      const target = document.getElementById(focus === "songs" ? "replay-top-songs" : "replay-insights");
-      target?.scrollIntoView({ block: "start" });
-      focusedEntry.current = focus;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [ready, focus]);
   const nextMilestone = milestones.find(
     (value) => value > (recap?.totalPlays ?? 0),
   );

@@ -164,17 +164,33 @@ function centered(c: CanvasRenderingContext2D, value: string, y: number, size: n
   const height = block(c, value, 270, y, size, color, width, maxLines, weight);
   c.restore(); return height;
 }
+const playingLabels = new Map<string, { rows: string[]; width: number }>();
 function nowPlaying(c: CanvasRenderingContext2D, cue: ReplayTrack | undefined, time: number) {
   if (!cue) return;
+  const centerY = 121.5;
   c.save(); c.fillStyle = "#101112b8";
   c.beginPath(); c.roundRect(78, 94, 384, 55, 22); c.fill();
+  font(c, 15, 700);
+  const label = `${cue.title} · ${cue.artist}`;
+  let layout = playingLabels.get(label);
+  if (!layout) {
+    const wrapped = lines(c, label, 320);
+    const rows = wrapped.slice(0, 2);
+    if (wrapped.length > 2) rows[1] = rows[1].slice(0, -1) + "…";
+    layout = { rows, width: Math.max(0, ...rows.map(row => c.measureText(row).width)) };
+    playingLabels.set(label, layout);
+    if (playingLabels.size > 32) playingLabels.delete(playingLabels.keys().next().value!);
+  }
+  const iconX = 270 - (layout.width + 25) / 2;
   c.fillStyle = palette.mint;
   for (let i = 0; i < 3; i++) {
     const height = 6 + (Math.sin(time * 5 + i * 1.4) + 1) * 6;
-    c.fillRect(94 + i * 5, 128 - height / 2, 3, height);
+    c.fillRect(iconX + i * 5, centerY - height / 2, 3, height);
   }
+  c.fillStyle = palette.cream;
   c.textAlign = "center";
-  block(c, `${cue.title} · ${cue.artist}`, 283, 117, 15, palette.cream, 320, 2, 700);
+  c.textBaseline = "middle";
+  layout.rows.forEach((row, i) => c.fillText(row, 282.5, centerY + (i - (layout.rows.length - 1) / 2) * 18));
   c.restore();
 }
 export function storyDescription(story: Story, data: ReplaySnapshot) {

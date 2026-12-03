@@ -1,10 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { emptyRecap } from "./model";
 import type { Recap } from "./types";
+import { withReplayTimeout } from "./loading";
 export const replayApi = {
   get: (start: number, end: number) =>
     isTauri()
-      ? invoke<Recap>("replay_get", { start, end })
+      ? withReplayTimeout(invoke<Recap>("replay_get", { start, end }), 8000, "Your listening history is taking too long to load. Try again.")
       : Promise.resolve(emptyRecap(start, end)),
   setTracking: (enabled: boolean) =>
     invoke<void>("replay_set_tracking", { enabled }),

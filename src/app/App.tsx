@@ -1,3 +1,4 @@
+import { samePlayerSnapshot } from "./playerSnapshot";
 import {
   Fragment,
   startTransition,
@@ -1386,6 +1387,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
+    let polling = false;
     const savePlaybackSession = (state: PlayerSnapshot) => {
       const queue =
         state.currentTrackId === null
@@ -1407,10 +1409,13 @@ export default function App() {
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") flushPlaybackSession();
+      else void tick();
     };
     window.addEventListener("pagehide", flushPlaybackSession);
     document.addEventListener("visibilitychange", onVisibilityChange);
     const tick = async () => {
+      if (!active || polling || document.hidden) return;
+      polling = true;
       try {
         let state = await api.state();
         if (!active) return;
@@ -1447,7 +1452,7 @@ export default function App() {
         }
         if (!active) return;
         latestPlayerSnapshot.current = state;
-        setPlayer(state);
+        setPlayer(previous => samePlayerSnapshot(previous, state) ? previous : state);
         const now = Date.now();
         if (
           playbackRestoreComplete.current &&
@@ -1460,6 +1465,8 @@ export default function App() {
         if (!playbackRestoreComplete.current)
           playbackRestoreStarted.current = false;
         /* The player can become available after the library loads. */
+      } finally {
+        polling = false;
       }
     };
     tick();
@@ -4220,7 +4227,6 @@ export default function App() {
               <>
                 {page.section === "Replay" ? (
                   <ReplayScreen
-                    focus={page.replayFocus}
                     tracks={availableTracks}
                     currentTrackId={player.currentTrackId}
                     onPlay={(id) => {
@@ -5024,7 +5030,8 @@ export default function App() {
                         navigate={(section) => {
                           navigate({ section });
                         }}
-                        openReplay={(target) => navigate({ section: "Replay", replayFocus: target === "overview" ? undefined : target })}
+                        openReplayPage={() => navigate({ section: "Replay" })}
+                        currentTrackId={player.currentTrackId}
                         openYoutube={openYoutubePage}
                         openSpotify={openSpotifyPage}
                         openFavorites={() => navigate({ section: "Favorites" })}

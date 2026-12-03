@@ -3,13 +3,14 @@ import { drawBackgroundObjects } from "../../features/replay/backgroundObjects";
 import { palette } from "../../features/replay/render";
 import type { StoryId } from "../../features/replay/types";
 import { useHorizontalDragScroll } from "../../components/library/useHorizontalDragScroll";
+import { ArrowUpRight } from "lucide-react";
 import "./replay-shelf.css";
 
 export type HomeReplayTarget = "overview" | "songs" | "insights";
-const cards: { target: HomeReplayTarget; scene: StoryId; title: string; caption: string }[] = [
-  { target: "overview", scene: "intro", title: "Your\nReplay", caption: "Your story in music." },
-  { target: "songs", scene: "tracks", title: "Your top\nsongs", caption: "The songs you keep coming back to." },
-  { target: "insights", scene: "habits", title: "Your\nrhythm", caption: "Discover your listening patterns." },
+const cards: { target: HomeReplayTarget; scene: StoryId; title: string }[] = [
+  { target: "overview", scene: "intro", title: "Your\nReplay" },
+  { target: "songs", scene: "tracks", title: "Your top\nsongs" },
+  { target: "insights", scene: "habits", title: "Your\nrhythm" },
 ];
 function ReplayCover({ scene }: { scene: StoryId }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -23,12 +24,15 @@ function ReplayCover({ scene }: { scene: StoryId }) {
   }, [scene]);
   return <canvas ref={canvas} width={540} height={540} aria-hidden="true" />;
 }
-export function HomeReplayShelf({ onOpen }: { onOpen: (target: HomeReplayTarget) => void }) {
+export function HomeReplayShelf({ onOpen, onOpenPage, pending }: { onOpen: (target: HomeReplayTarget) => void; onOpenPage: () => void; pending: boolean }) {
   const drag = useHorizontalDragScroll();
   return (
     <section className="home-replay-shelf" aria-labelledby="home-replay-title">
       <header className="home-replay-heading">
-        <img src="/michoplay-logo.svg" alt="" />
+        <button className="home-replay-page-button" onClick={onOpenPage} aria-label="Open Replay page" title="Open Replay page">
+          <img src="/michoplay-logo.svg" alt="" />
+          <ArrowUpRight size={13} aria-hidden="true" />
+        </button>
         <h2 id="home-replay-title">Your Replay</h2>
       </header>
       <div className="home-replay-cards" ref={drag.scrollRef}
@@ -37,16 +41,17 @@ export function HomeReplayShelf({ onOpen }: { onOpen: (target: HomeReplayTarget)
         onClickCapture={drag.onClickCapture}>
         {cards.map(card => (
           <button key={card.target} className={`home-replay-card cover-${card.target}`}
+            disabled={pending} aria-label={`Watch ${card.title.replace("\n", " ")}`}
             onClick={() => onOpen(card.target)}>
             <span className="home-replay-cover">
               <ReplayCover scene={card.scene} />
               <img src="/michoplay-logo.svg" alt="" draggable={false} />
               <strong>{card.title}</strong>
             </span>
-            <span className="home-replay-caption">{card.caption}</span>
           </button>
         ))}
       </div>
+      {pending && <div className="home-replay-loading" role="status">Opening your Replay…</div>}
     </section>
   );
 }

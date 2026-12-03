@@ -5,7 +5,7 @@ const textures = new Map<string, HTMLCanvasElement>();
 let grain: HTMLCanvasElement | undefined;
 
 /** All diffusion and grain are baked once; animation only transforms small textures. */
-function glowTexture(kind: "island" | "arc", colors: Colors) {
+function glowTexture(kind: "island" | "ribbon", colors: Colors) {
   const key = kind + colors.blush + colors.mint;
   let texture = textures.get(key);
   if (texture) return texture;
@@ -23,12 +23,26 @@ function glowTexture(kind: "island" | "arc", colors: Colors) {
     light.addColorStop(1, colors.blush + "00");
     c.fillStyle = light; c.fillRect(0, 0, 512, 384);
   } else {
-    const path = () => { c.beginPath(); c.moveTo(60, 245); c.bezierCurveTo(140, 115, 370, 115, 452, 245); };
-    c.lineCap = "round";
+    // One asymmetric folded stream, with no stacked curved bars or logo silhouette.
     c.filter = "blur(8px)";
-    for (const [width, color, blur] of [[78, colors.blush, 35], [46, colors.mint, 20], [12, colors.cream, 12]] as const) {
-      c.strokeStyle = color; c.lineWidth = width; c.shadowColor = color; c.shadowBlur = blur; path(); c.stroke();
-    }
+    const light = c.createLinearGradient(20, 340, 460, 35);
+    light.addColorStop(0, colors.blush + "90");
+    light.addColorStop(.3, colors.blush);
+    light.addColorStop(.54, colors.cream);
+    light.addColorStop(.75, colors.mint);
+    light.addColorStop(1, colors.mint + "60");
+    c.fillStyle = light; c.shadowColor = colors.blush; c.shadowBlur = 22;
+    c.beginPath(); c.moveTo(-35, 315);
+    c.bezierCurveTo(80, 390, 168, 305, 215, 194);
+    c.bezierCurveTo(270, 64, 380, -10, 550, 85);
+    c.lineTo(550, 160);
+    c.bezierCurveTo(385, 70, 315, 130, 265, 245);
+    c.bezierCurveTo(205, 370, 90, 425, -35, 355);
+    c.closePath(); c.fill();
+    c.shadowBlur = 0; c.strokeStyle = colors.cream + "90"; c.lineWidth = 5;
+    c.beginPath(); c.moveTo(-35, 315);
+    c.bezierCurveTo(80, 390, 168, 305, 215, 194);
+    c.bezierCurveTo(270, 64, 380, -10, 550, 85); c.stroke();
   }
   textures.set(key, texture);
   return texture;
@@ -53,15 +67,12 @@ function island(c: CanvasRenderingContext2D, texture: HTMLCanvasElement, x: numb
 }
 export function drawBackgroundObjects(c: CanvasRenderingContext2D, scene: StoryId, time: number, colors: Colors, reduced: boolean) {
   const t = reduced ? 0 : time, pulse = Math.sin(t * .7), drift = Math.sin(t * .32) * 35;
-  const field = glowTexture("island", colors), arc = glowTexture("arc", colors);
+  const field = glowTexture("island", colors), ribbon = glowTexture("ribbon", colors);
   c.save(); c.fillStyle = "#101112"; c.fillRect(0, 0, 540, 960);
   switch (scene) {
     case "intro":
-      for (let i = 0; i < 4; i++) {
-        const size = 580 - i * 104;
-        island(c, arc, 270, 45 + i * 63 + pulse * 6, size, size * .46, 0, .95);
-        island(c, arc, 270, 930 - i * 53 - pulse * 6, size, size * .46, Math.PI, .9);
-      }
+      island(c, ribbon, 220 + drift * .4, 55 + pulse * 12, 780, 300, -.16, .95);
+      island(c, ribbon, 330 - drift * .4, 900 - pulse * 14, 790, 330, Math.PI - .18, .9);
       break;
     case "minutes":
       island(c, field, 170 + drift, 80, 720, 270, -.3);
@@ -85,10 +96,9 @@ export function drawBackgroundObjects(c: CanvasRenderingContext2D, scene: StoryI
         island(c, field, 350 + Math.sin(t * .4 + i) * 180, 70 + i * 275, 850, 230, -.55 + i * .18, .8);
       break;
     case "habits":
-      for (let i = 0; i < 3; i++) {
-        island(c, arc, 50 + i * 260, 70 + Math.sin(t * .4 + i) * 20, 420, 190, -.55 + i * .3, .8);
-        island(c, field, 100 + i * 230 - drift, 900, 470, 200, -.4, .9);
-      }
+      island(c, ribbon, 200 + drift, 45 + pulse * 16, 780, 280, .15, .9);
+      island(c, field, 10 - drift, 900, 570, 220, -.4, .9);
+      island(c, field, 440 + drift, 920, 520, 190, .3, .8);
       break;
     case "personality":
       island(c, field, 270, 365, 660 + pulse * 30, 610 - pulse * 30, -.4, .7);
@@ -103,7 +113,7 @@ export function drawBackgroundObjects(c: CanvasRenderingContext2D, scene: StoryI
       break;
     case "summary":
       island(c, field, 220 + drift, 15, 900, 280, -.13);
-      island(c, arc, 270, 900 + pulse * 14, 740, 330, Math.PI, .9);
+      island(c, ribbon, 270, 900 + pulse * 14, 820, 300, Math.PI + .2, .9);
       island(c, field, 570, 520, 350, 610, .1, .6);
       break;
   }

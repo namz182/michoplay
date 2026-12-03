@@ -52,3 +52,7 @@ Android initializes its bundled yt-dlp and FFmpeg tools before YouTube work, the
 3. Use parameterized SQL and transactions for multi-record updates.
 4. Treat filenames, tags, and downloaded metadata as untrusted input.
 5. Keep playback independent of the WebView lifetime and reconcile UI state with Rust after reload.
+
+### Playback UI refresh and Home rendering
+
+The frontend player poll is serialized and suppressed while the document is hidden, with a refresh on return. Equal snapshots reuse the previous React state, including value comparison for native queue/EQ arrays. Native playback and listening accounting continue independently. Home's memoized content receives stable delegates to current callbacks, so playback-position updates do not re-sort or reconcile its shelves. Shelf dates are calculated once per collection change, and Home previews the newest 24 items per shelf.

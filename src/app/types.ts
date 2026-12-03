@@ -17,7 +17,7 @@ export type Detail = {
   key: string;
   title: string;
 };
-export type Page = { section: Section; detail?: Detail; replayFocus?: "songs" | "insights" };
+export type Page = { section: Section; detail?: Detail };
 export type Playlist = { id: string; name: string; trackIds: number[] };
 export type Collection = {
   key: string;

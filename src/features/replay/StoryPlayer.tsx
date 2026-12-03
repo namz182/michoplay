@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
@@ -23,20 +23,24 @@ import {
   supportedVideoType,
 } from "./export";
 import { saveReplay } from "./service";
-import type { ReplaySnapshot } from "./types";
+import type { ReplaySnapshot, StoryId } from "./types";
 import type { ReplayAudio } from "./audio";
 import { minutes, number } from "./model";
 import { useReducedMotion } from "./useReducedMotion";
 import { ReplayBrand } from "./ReplayBrand";
+import { ReplayLoadingScreen } from "./ReplayLoadingScreen";
+import "./replay.css";
 
 export function StoryPlayer({
   data,
   audio,
   onClose,
+  initialStory = "intro",
 }: {
   data: ReplaySnapshot;
   audio: ReplayAudio;
   onClose: () => void;
+  initialStory?: StoryId;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
@@ -48,13 +52,17 @@ export function StoryPlayer({
     hold = useRef<{ x: number; y: number; time: number } | null>(null),
     disposeTimer = useRef(0),
     firstExport = useRef<HTMLButtonElement>(null);
-  const [index, setIndex] = useState(0),
+  const [index, setIndex] = useState(() => Math.max(0, data.stories.findIndex(item => item.id === initialStory))),
     [paused, setPaused] = useState(false),
     [muted, setMuted] = useState(false),
     [holding, setHolding] = useState(false),
     [hidden, setHidden] = useState(document.hidden),
     [finished, setFinished] = useState(false),
     [ready, setReady] = useState(false),
+    [artRevision, setArtRevision] = useState(0),
+    [firstPlayable, setFirstPlayable] = useState<number | undefined>(undefined),
+    [surfaceRevision, setSurfaceRevision] = useState(0),
+    [loadingStatus, setLoadingStatus] = useState("Preparing your local music"),
     [audioRunning, setAudioRunning] = useState(audio.context?.state === "running"),
     [exporting, setExporting] = useState(false),
     [progress, setProgress] = useState(0),
@@ -63,12 +71,11 @@ export function StoryPlayer({
     [withMusic, setWithMusic] = useState(Boolean(data.soundtrack?.length));
   const reduce = useReducedMotion(),
     story = data.stories[index],
-    cue =
-      audio.trackFor(data, story, index) ??
-      data.soundtrack?.[index % (data.soundtrack.length || 1)];
+    cue = useMemo(() => audio.trackFor(data, story, index) ??
+      data.soundtrack?.[index % (data.soundtrack.length || 1)], [audio, data, story, index, ready, firstPlayable]);
   const stopped =
     paused || holding || hidden || exporting || finished || !ready ||
-    (audio.available.length > 0 && !audioRunning);
+    (audio.available.length > 0 && !audioRunning && !muted);
   useEffect(() => {
     const context = audio.context;
     if (!context) return;
@@ -99,8 +106,12 @@ export function StoryPlayer({
       const bounds = element.getBoundingClientRect();
       // Keep preview work proportional to its display size. Export retains 1080 × 1920.
       const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
-      element.width = Math.max(270, Math.min(810, Math.round(bounds.width * ratio)));
-      element.height = Math.round(element.width * 16 / 9);
+      const width = Math.max(270, Math.min(810, Math.round(bounds.width * ratio)));
+      const height = Math.round(width * 16 / 9);
+      if (element.width !== width || element.height !== height) {
+        element.width = width; element.height = height;
+        setSurfaceRevision(value => value + 1);
+      }
     };
     const observer = new ResizeObserver(resize);
     observer.observe(element); resize();
@@ -108,33 +119,33 @@ export function StoryPlayer({
   }, []);
   useEffect(() => {
     let active = true;
-    void Promise.all([loadArtwork(data), audio.prepare(data.soundtrack ?? [])])
-      .then(([art]) => {
-        if (!active) return;
-        images.current = art;
+    // Artwork is optional for starting the story; late images repaint without resetting time.
+    void loadArtwork(data, art => {
+      if (active) { images.current = art; setArtRevision(value => value + 1); }
+    }).catch(() => {});
+    const prepared = () => {
+      if (!active) return;
+      setLoadingStatus(audio.status);
+      if (audio.available.length) {
+        setFirstPlayable(audio.available[0].id);
         setReady(true);
-        if (data.soundtrack?.length && !audio.available.length)
-          setNotice(
-            audio.failure
-              ? `Replay couldn’t play a local song: ${audio.failure}`
-              : "Replay couldn’t prepare a local song. You can continue without sound.",
-          );
-        else if (audio.available.length && audio.context?.state !== "running")
-          setNotice("Tap Start music to begin your Replay.");
-        else if (audio.handoffFailed)
-          setNotice("Replay is playing, but the main player couldn’t be paused.");
-      })
-      .catch(() => {
-        if (active) {
-          setReady(true);
-          setNotice(
-            "Local audio is unavailable. You can continue without sound.",
-          );
-        }
-      });
-    return () => {
-      active = false;
+      }
     };
+    const unsubscribe = audio.subscribe(prepared);
+    prepared();
+    void audio.prepare(data.soundtrack ?? []).then(() => {
+      if (!active) return;
+      setReady(true);
+      if (data.soundtrack?.length && !audio.available.length)
+        setNotice(audio.failure ? `Replay couldn’t play a local song: ${audio.failure}` : "Music is unavailable. Your story can continue without sound.");
+      else if (audio.available.length && audio.context?.state !== "running")
+        setNotice("Tap Start music to begin your Replay.");
+      else if (audio.handoffFailed)
+        setNotice("Replay is playing, but the main player couldn’t be paused.");
+    }).catch(() => {
+      if (active) { setReady(true); setNotice("Music couldn’t be prepared. Your story can continue without sound."); }
+    });
+    return () => { active = false; unsubscribe(); };
   }, [data, audio]);
   useEffect(() => {
     elapsed.current = 0;
@@ -142,9 +153,9 @@ export function StoryPlayer({
   }, [index]);
   useEffect(() => {
     if (stopped || muted) audio.pause();
-    else audio.play(data, story, index, elapsed.current);
+    else audio.play(data, story, index, elapsed.current, cue);
     return () => audio.pause(0.18);
-  }, [audio, data, story, index, stopped, muted]);
+  }, [audio, data, story, index, stopped, muted, cue]);
   useEffect(() => {
     if (finished) firstExport.current?.focus({ preventScroll: true });
   }, [finished]);
@@ -185,7 +196,7 @@ export function StoryPlayer({
     }
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [data, index, story, stopped, reduce, cue]);
+  }, [data, index, story, stopped, reduce, cue, artRevision, surfaceRevision]);
   function move(delta: number) {
     if (exporting || finished) return;
     if (index === data.stories.length - 1 && delta > 0) {
@@ -305,7 +316,7 @@ export function StoryPlayer({
             >
               {muted ? <VolumeX size={21} /> : <Volume2 size={21} />}
             </button>
-            {!finished && (
+            {ready && !finished && (
               <button
                 aria-label={paused ? "Resume stories" : "Pause stories"}
                 onClick={() => setPaused((value) => !value)}
@@ -390,7 +401,9 @@ export function StoryPlayer({
             ))}
           </div>
           {!ready && (
-            <div className="replay-player-overlay">Preparing your music…</div>
+            <ReplayLoadingScreen status={loadingStatus} reduced={reduce} onContinue={() => {
+              setMuted(true); setReady(true); setNotice("Music muted. You can turn it on when it’s ready.");
+            }} />
           )}
           <nav className="replay-player-controls" aria-label="Story navigation">
             <button
@@ -527,7 +540,7 @@ export function StoryPlayer({
               await audio.unlock();
               setMuted(false);
               setNotice("");
-              if (!stopped) audio.play(data, story, index, elapsed.current);
+              if (!stopped) audio.play(data, story, index, elapsed.current, cue);
             } catch { setNotice("Tap Start music again to enable audio."); }
           }}><Volume2 size={18} />Start music</button>
         )}

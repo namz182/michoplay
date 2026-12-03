@@ -1,6 +1,7 @@
 import { replayApi } from "./service";
 import { cueForStory } from "./model";
 import { decodeReplayPcm } from "./pcm";
+import { withReplayTimeout } from "./loading";
 import type { ReplaySnapshot, ReplayTrack, Story } from "./types";
 
 type Voice = { source: AudioBufferSourceNode; gain: GainNode };
@@ -17,6 +18,14 @@ export class ReplayAudio {
   private volume: number;
   private preparation?: Promise<void>;
   failure: string | null = null;
+  private listeners = new Set<() => void>();
+  status = "Preparing your local music";
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+  private publish() { this.listeners.forEach(listener => listener()); }
+
   constructor(volume = 0.75, takePlayback?: PlaybackHandoff) {
     this.volume = Math.min(1, Math.max(0, volume));
     try {
@@ -42,26 +51,40 @@ export class ReplayAudio {
     return (this.preparation ??= this.load(tracks));
   }
   private async load(tracks: ReplayTrack[]) {
-    // Preparing PCM must not wait on a suspended WebView audio context.
-    await this.handoff;
+    const deadline = Date.now() + 12_000;
+    // The main player and any individual file must not hold the loading screen open.
+    try {
+      await withReplayTimeout<unknown>(this.handoff ?? Promise.resolve(), 2000, "The main player did not respond in time.");
+    } catch { this.handoffFailed = true; }
+    if (this.disposed) return;
     if (!this.context) {
       this.failure = "Replay audio is not supported in this WebView.";
       return;
     }
-    if (this.disposed) return;
     const queue = [...tracks];
+    this.status = "Preparing your local music";
+    this.publish();
     const worker = async () => {
       while (queue.length && !this.disposed) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          if (!this.tracks.length) this.failure = "Your music is taking longer than expected. Try Replay again.";
+          break;
+        }
         const track = queue.shift()!;
         try {
-          const base64 = await replayApi.excerpt(track.id);
+          const base64 = await withReplayTimeout(replayApi.excerpt(track.id), Math.min(5000, remaining), "This song took too long to prepare.");
           if (this.disposed) return;
           const binary = atob(base64);
           const bytes = new Uint8Array(binary.length);
           for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
           const buffer = decodeReplayPcm(this.context!, bytes.buffer);
-          if (!this.disposed && buffer.duration > 0.05)
+          if (!this.disposed && buffer.duration > 0.05) {
             this.buffers.set(track.id, buffer);
+            this.tracks = tracks.filter(item => this.buffers.has(item.id));
+            this.status = "Your music is ready";
+            this.publish();
+          }
         } catch (error) {
           if (!this.failure) {
             this.failure =
@@ -78,6 +101,7 @@ export class ReplayAudio {
     await worker();
     void this.unlock().catch(() => {});
     this.tracks = tracks.filter((track) => this.buffers.has(track.id));
+    this.publish();
   }
   get available() {
     return this.tracks;
@@ -116,11 +140,11 @@ export class ReplayAudio {
     };
     return { source, gain };
   }
-  play(data: ReplaySnapshot, story: Story, index: number, elapsed: number) {
+  play(data: ReplaySnapshot, story: Story, index: number, elapsed: number, cue?: ReplayTrack) {
     this.pause(0.18);
     if (!this.context || this.disposed || this.context.state !== "running")
       return;
-    const track = this.trackFor(data, story, index),
+    const track = cue ?? this.trackFor(data, story, index),
       buffer = track && this.buffers.get(track.id);
     if (!buffer) return;
     this.voice = this.schedule(
@@ -156,9 +180,12 @@ export class ReplayAudio {
         "No playable local audio is ready. Turn off Include music to export without sound, or try another song.",
       );
     const destination = context.createMediaStreamDestination();
+    const tracks = [...this.tracks];
+    const trackFor = (story: Story, index: number) => cueForStory(data, story, index, tracks);
     const voices: Voice[] = [];
     return {
       stream: destination.stream,
+      trackFor,
       start: () => {
         let at = context.currentTime + 0.03;
         for (const story of stories) {
@@ -166,7 +193,7 @@ export class ReplayAudio {
             0,
             data.stories.findIndex((item) => item.id === story.id),
           );
-          const track = this.trackFor(data, story, index),
+          const track = trackFor(story, index),
             buffer = track && this.buffers.get(track.id);
           if (buffer) {
             const voice = this.schedule(
@@ -199,6 +226,7 @@ export class ReplayAudio {
     this.disposed = true;
     this.pause();
     this.buffers.clear();
+    this.listeners.clear();
     window.setTimeout(() => {
       void this.context?.close().catch(() => {});
       if (this.handoff)

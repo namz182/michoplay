@@ -602,15 +602,29 @@
   height: 34px;
   width: 34px;
 }
-.replay-player-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  background: #09090baa;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
+/* Loading is its own branded scene; navigation remains available above it. */
+.replay-loading-screen {
+  position: absolute; inset: 0; z-index: 4; overflow: hidden;
+  display: grid; place-items: center; background: #101112;
 }
+.replay-loading-background { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.replay-loading-content {
+  position: relative; display: flex; flex-direction: column; align-items: center;
+  width: calc(100% - 50px); max-width: 420px; text-align: center; gap: 15px;
+}
+.replay-loading-logo { width: 92px; height: 92px; padding: 8px; margin-bottom: 8px; border-radius: 50%; background: #d8eee414; animation: replay-ready-breathe 2.8s ease-in-out infinite alternate; }
+.replay-loading-logo img { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.replay-loading-content h2 { margin: 0; color: #f5eee8; font-size: clamp(27px, 4.3dvh, 42px); font-weight: 850; letter-spacing: -1.4px; line-height: 1.08; }
+.replay-loading-content h2 span { color: #d8eee4; }
+.replay-loading-content > p { margin: 0; color: #d8d2ce; font-size: clamp(13px, 1.8dvh, 16px); line-height: 1.65; }
+.replay-loading-dots { display: flex; gap: 7px; margin-top: 12px; }
+.replay-loading-dots i { width: 6px; height: 6px; border-radius: 50%; background: #f5c6be; animation: replay-ready-dot 1.4s ease-in-out infinite alternate; }
+.replay-loading-dots i:nth-child(2) { background: #f5eee8; animation-delay: .18s; }
+.replay-loading-dots i:nth-child(3) { background: #d8eee4; animation-delay: .3s; }
+.replay-loading-content > .replay-loading-status { min-height: 21px; color: #b7b5af; font-size: 12px; }
+.replay-dialog button.replay-loading-continue { margin-top: 10px; padding: 10px 15px; border: 1px solid #f5eee836; border-radius: 24px; background: #10111288; color: #f5eee8; font: inherit; font-size: 12px; }
+@keyframes replay-ready-breathe { from { transform: scale(.96); opacity: .75; } to { transform: scale(1.04); opacity: 1; } }
+@keyframes replay-ready-dot { from { transform: translateY(2px); opacity: .35; } to { transform: translateY(-3px); opacity: 1; } }
 .replay-player-notice {
   position: absolute;
   z-index: 6;
