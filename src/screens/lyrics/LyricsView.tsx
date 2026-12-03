@@ -1,12 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import { Columns2, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, Rows3, Search, Zap, X } from "lucide-react";
+import type { CSSProperties, FormEvent } from "react";
+import { Columns2, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, Rows3, Search, Sparkles, Zap, X } from "lucide-react";
 import { Cover } from "../../app/Artwork";
 import { api, type LyricsData, type LyricsSearchResult, type Track } from "../../lib/api";
 
 type LyricWord = { text: string; startMs: number; endMs: number };
 type Line = { timeMs: number; endMs: number; text: string; words: LyricWord[]; speaker?: string };
-type LyricsMode = "scroll" | "alternating" | "kinetic";
+type LyricsMode = "scroll" | "alternating" | "kinetic" | "assembly";
 
 function timestampMs(minutes: string, seconds: string, fraction?: string) {
   const milliseconds = (fraction ?? "0").padEnd(3, "0").slice(0, 3);
@@ -52,6 +52,33 @@ function lineWords(line: Line, positionMs: number, offsetMs: number) {
     const past = positionMs >= word.endMs + offsetMs;
     return <span className={active ? "active" : past ? "past" : ""} key={`${word.startMs}-${index}`}>{word.text}{index < line.words.length - 1 ? " " : ""}</span>;
   });
+}
+
+// The native player publishes its state on a conservative interval. Advance
+// locally between snapshots so word timing remains smooth, then re-anchor to
+// the native timestamp whenever it arrives or the user seeks.
+function useSmoothPlaybackPosition(positionMs: number, isPlaying: boolean, trackId: number, enabled: boolean) {
+  const [smoothed, setSmoothed] = useState(positionMs);
+  useEffect(() => {
+    if (!enabled || !isPlaying) {
+      setSmoothed(positionMs);
+      return;
+    }
+    const anchor = performance.now();
+    let frame = 0;
+    let lastPaint = 0;
+    const tick = (now: number) => {
+      if (now - lastPaint >= 32) {
+        lastPaint = now;
+        setSmoothed(Math.round(positionMs + now - anchor));
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    setSmoothed(positionMs);
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [enabled, isPlaying, positionMs, trackId]);
+  return smoothed;
 }
 
 function durationLabel(seconds: number | null) {
@@ -152,11 +179,48 @@ function KineticLyrics({
   </div>;
 }
 
+function AssemblyLyrics({
+  lines, active, positionMs, displayOffsetMs,
+}: {
+  lines: Line[]; active: number; positionMs: number; displayOffsetMs: number;
+}) {
+  const phrases = useMemo(() => groupStanzas(lines, 2), [lines]);
+  const phraseIndex = Math.max(0, phrases.findIndex((phrase) => phrase.some((line) => lines.indexOf(line) === active)));
+  const phrase = phrases[phraseIndex] ?? [];
+  const side = phraseIndex % 2 ? "right" : "left";
+
+  return <div className="lyrics-presentation lyrics-assembly" aria-live="polite">
+    <article className={`lyrics-assembly-phrase ${side}`} key={`${phraseIndex}-${phrase[0]?.timeMs ?? 0}`}>
+      {phrase.map((line, lineIndex) => {
+        const lineIndexInTrack = lines.indexOf(line);
+        const words = line.words.length
+          ? line.words
+          : [{ text: line.text || "♪", startMs: line.timeMs, endMs: line.endMs }];
+        return <p className={lineIndexInTrack === active ? "active" : lineIndexInTrack < active ? "past" : ""} key={line.timeMs}>
+          {words.map((word, wordIndex) => {
+            const activeWord = positionMs >= word.startMs + displayOffsetMs && positionMs < word.endMs + displayOffsetMs;
+            const pastWord = positionMs >= word.endMs + displayOffsetMs;
+            const direction = (wordIndex + lineIndex * 3 + phraseIndex) % 4;
+            const offsetX = direction === 0 ? -18 : direction === 1 ? 18 : direction === 2 ? -8 : 8;
+            const offsetY = direction < 2 ? 10 : -10;
+            const style = {
+              "--word-entry-x": `${offsetX}px`,
+              "--word-entry-y": `${offsetY}px`,
+              "--word-entry-delay": `${Math.min(180, (lineIndex * 5 + wordIndex) * 26)}ms`,
+            } as CSSProperties;
+            return <span className={`lyrics-assembly-word ${activeWord ? "active" : pastWord ? "past" : ""}`} style={style} key={`${word.startMs}-${wordIndex}`}>{word.text}{wordIndex < words.length - 1 ? " " : ""}</span>;
+          })}
+        </p>;
+      })}
+    </article>
+  </div>;
+}
+
 export function LyricsView({
-  track, text, positionMs, offsetMs = 0, source, loading = false, audioAmplitude = 0,
+  track, text, positionMs, isPlaying = false, offsetMs = 0, source, loading = false, audioAmplitude = 0,
   expanded = false, preview = false, visible = true, onExpand, onClose, onSeek, onImported, onOffsetSaved,
 }: {
-  track: Track; text: string; positionMs: number; offsetMs?: number; source?: string | null; audioAmplitude?: number;
+  track: Track; text: string; positionMs: number; isPlaying?: boolean; offsetMs?: number; source?: string | null; audioAmplitude?: number;
   loading?: boolean; expanded?: boolean; preview?: boolean; visible?: boolean; onExpand?: () => void;
   onClose?: () => void; onSeek?: (positionMs: number) => void;
   onImported?: (result: LyricsData) => void; onOffsetSaved?: (offsetMs: number) => void;
@@ -165,7 +229,8 @@ export function LyricsView({
   const plainLines = useMemo(() => lines.length ? [] : text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean), [text, lines.length]);
   const [draftOffsetMs, setDraftOffsetMs] = useState(offsetMs);
   const displayOffsetMs = preview ? offsetMs : draftOffsetMs;
-  const active = lines.reduce((index, line, lineIndex) => line.timeMs + displayOffsetMs <= positionMs ? lineIndex : index, -1);
+  const smoothPositionMs = useSmoothPlaybackPosition(positionMs, isPlaying, track.id, visible && !preview);
+  const active = lines.reduce((index, line, lineIndex) => line.timeMs + displayOffsetMs <= smoothPositionMs ? lineIndex : index, -1);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
   const seekTo = useCallback((positionMs: number) => onSeekRef.current?.(positionMs), []);
@@ -296,6 +361,7 @@ export function LyricsView({
           <button className={mode === "scroll" ? "active" : ""} type="button" aria-label="Classic scrolling lyrics" title="Classic lyrics" aria-pressed={mode === "scroll"} onClick={() => setMode("scroll")}><Rows3 size={15} /></button>
           <button className={mode === "alternating" ? "active" : ""} type="button" aria-label="Alternating side-block lyrics" title="Alternating lyrics" aria-pressed={mode === "alternating"} onClick={() => setMode("alternating")}><Columns2 size={15} /></button>
           <button className={mode === "kinetic" ? "active" : ""} type="button" aria-label="Kinetic side-snap lyrics" title="Kinetic lyrics" aria-pressed={mode === "kinetic"} onClick={() => setMode("kinetic")}><Zap size={15} /></button>
+          <button className={mode === "assembly" ? "active" : ""} type="button" aria-label="Word assembly lyrics" title="Word assembly" aria-pressed={mode === "assembly"} onClick={() => setMode("assembly")}><Sparkles size={15} /></button>
         </div>
         {source === "YouTube:captions" && <button type="button" aria-label="Find song lyrics to replace captions" title="Find song lyrics" onClick={openSearch}><Search size={17} /></button>}
         <button type="button" className={draftOffsetMs !== offsetMs ? "lyrics-actions-unsaved" : undefined} aria-label={`${actionsOpen ? "Hide" : "Show"} lyrics actions${draftOffsetMs !== offsetMs ? ", unsaved timing changes" : ""}`} aria-expanded={actionsOpen} title={draftOffsetMs !== offsetMs ? "Unsaved timing changes" : actionsOpen ? "Hide actions" : "Lyrics actions"} onClick={toggleActions}><MoreHorizontal size={19} /></button>
@@ -346,7 +412,7 @@ export function LyricsView({
     </div> : <>
       {errorAlert}
       {lines.length || plainLines.length ? lines.length && mode !== "scroll" ? (
-        mode === "alternating" ? <AlternatingLyrics lines={lines} active={active} positionMs={positionMs} displayOffsetMs={displayOffsetMs} /> : <KineticLyrics lines={lines} active={active} positionMs={positionMs} displayOffsetMs={displayOffsetMs} audioAmplitude={audioAmplitude} />
+        mode === "alternating" ? <AlternatingLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} /> : mode === "kinetic" ? <KineticLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} audioAmplitude={audioAmplitude} /> : <AssemblyLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} />
       ) : <LyricsLineList
         lines={lines}
         plainLines={plainLines}

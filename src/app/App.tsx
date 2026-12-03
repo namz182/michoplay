@@ -4274,6 +4274,7 @@ export default function App() {
                   track={footerTrack}
                   text={lyricsText ?? ""}
                   positionMs={player.positionMs}
+                  isPlaying={player.isPlaying}
                   offsetMs={lyricsOffsetMs}
                   source={lyricsSource}
                   loading={lyricsLoading}
@@ -5793,6 +5794,7 @@ export default function App() {
                       track={footerTrack}
                       text={lyricsText ?? ""}
                       positionMs={player.positionMs}
+                      isPlaying={player.isPlaying}
                       offsetMs={lyricsOffsetMs}
                       source={lyricsSource}
                       loading={lyricsLoading}
@@ -6441,6 +6443,7 @@ export default function App() {
                       track={footerTrack}
                       text={lyricsText ?? ""}
                       positionMs={player.positionMs}
+                      isPlaying={player.isPlaying}
                       offsetMs={lyricsOffsetMs}
                       source={lyricsSource}
                       loading={lyricsLoading}
@@ -6672,6 +6675,7 @@ export default function App() {
             track={footerTrack}
             text={lyricsText ?? ""}
             positionMs={player.positionMs}
+            isPlaying={player.isPlaying}
             offsetMs={lyricsOffsetMs}
             source={lyricsSource}
             loading={lyricsLoading}

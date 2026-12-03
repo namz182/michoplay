@@ -1773,6 +1773,36 @@ button:disabled {
 .lyrics-kinetic-phrase p.active { color: #fff; will-change: transform; }
 .lyrics-kinetic-phrase .active span.active { color: #ff8a8a; }
 .lyrics-kinetic-phrase .active span.past { color: #fff; }
+.lyrics-assembly {
+  align-items: center;
+  padding-inline: 7%;
+  background: radial-gradient(circle at 50% 50%, rgba(216, 238, 228, 0.07), transparent 48%);
+}
+.lyrics-assembly-phrase {
+  display: grid;
+  width: min(54%, 660px);
+  gap: 8px;
+  color: rgba(255, 255, 255, 0.35);
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 760;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  animation: lyric-assembly-phrase 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.lyrics-assembly-phrase.left { justify-self: start; text-align: left; }
+.lyrics-assembly-phrase.right { justify-self: end; text-align: right; }
+.lyrics-assembly-phrase p { margin: 0; }
+.lyrics-assembly-phrase p.active { color: #f8f7f4; }
+.lyrics-assembly-phrase p.past { opacity: 0.52; }
+.lyrics-assembly-word {
+  display: inline-block;
+  opacity: 0.4;
+  transform: translate3d(var(--word-entry-x), var(--word-entry-y), 0) scale(0.97);
+  animation: lyric-word-assemble 240ms cubic-bezier(0.23, 1, 0.32, 1) var(--word-entry-delay) both;
+  transition: color 120ms ease, opacity 120ms ease;
+}
+.lyrics-assembly-word.active { color: var(--brand-highlight); opacity: 1; }
+.lyrics-assembly-word.past { color: #fff; opacity: 0.88; }
 @keyframes lyric-stanza-enter {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -1780,6 +1810,14 @@ button:disabled {
 @keyframes lyric-kinetic-snap {
   from { opacity: 0; transform: translateX(var(--lyric-entry-x)); }
   to { opacity: 1; transform: translateX(0); }
+}
+@keyframes lyric-assembly-phrase {
+  from { opacity: 0.15; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes lyric-word-assemble {
+  from { opacity: 0.15; transform: translate3d(var(--word-entry-x), var(--word-entry-y), 0) scale(0.97); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @media (max-width: 700px) {
   .lyrics-heading > .lyrics-actions { gap: 5px; }
@@ -1794,6 +1832,8 @@ button:disabled {
   .lyrics-alternating-stanza.right { justify-self: end; }
   .lyrics-kinetic { padding-inline: 9%; }
   .lyrics-kinetic-phrase { width: min(78%, 520px); }
+  .lyrics-assembly { padding-inline: 9%; }
+  .lyrics-assembly-phrase { width: min(82%, 540px); }
 }
 .lyrics-scroll {
   display: grid;
@@ -1841,11 +1881,14 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   .lyrics-scroll p.lyrics-line { transition: none; }
   .lyrics-alternating-stanza,
-  .lyrics-kinetic-phrase { animation: none; }
+  .lyrics-kinetic-phrase,
+  .lyrics-assembly-phrase,
+  .lyrics-assembly-word { animation: none; }
   .lyrics-alternating-stanza p,
   .lyrics-kinetic-phrase p { transition: color 120ms ease, opacity 120ms ease; }
   .lyrics-alternating-stanza p.active,
-  .lyrics-kinetic-phrase p.active { transform: none !important; }
+  .lyrics-kinetic-phrase p.active,
+  .lyrics-assembly-word { transform: none !important; }
 }
 .lyrics-scroll p[role="button"]:focus-visible {
   border-radius: 3px;
@@ -2008,34 +2051,6 @@ button:disabled {
   background: transparent;
   color: #a9a3ad;
   cursor: pointer;
-}
-.eye-pause-glyph {
-  display: flex;
-  width: 62%;
-  height: 54%;
-  align-items: center;
-  justify-content: center;
-  gap: 18%;
-}
-.eye-pause-eye {
-  display: grid;
-  width: 34%;
-  height: 100%;
-  place-items: center;
-  border-radius: 48% 52% 46% 54%;
-  background: currentColor;
-  transform: rotate(-9deg);
-}
-.eye-pause-eye + .eye-pause-eye {
-  transform: rotate(9deg);
-}
-.eye-pause-pupil {
-  display: block;
-  width: 42%;
-  height: 62%;
-  border-radius: 50%;
-  background: var(--brand-highlight);
-  will-change: transform;
 }
 .transport-button.active {
   color: var(--brand-highlight);
@@ -2440,10 +2455,6 @@ button:disabled {
   color: #302b38;
   cursor: pointer;
 }
-.full-mode-play .eye-pause-glyph {
-  width: 56%;
-  height: 48%;
-}
 .full-mode-play:hover {
   transform: scale(1.04);
 }
@@ -2539,18 +2550,40 @@ button:disabled {
   border-color: rgba(216, 238, 228, 0.46);
   color: var(--brand-highlight);
 }
-@media (hover: hover) and (pointer: fine) {
-  .full-mode-play:hover .eye-pause-glyph,
-  .play-button:hover .eye-pause-glyph {
-    transform: scale(1.05);
-  }
+.play-button,
+.full-mode-play {
+  position: relative;
+  isolation: isolate;
 }
+.play-button.is-playing.eye-pause-ready > svg,
+.full-mode-play.eye-pause-ready > svg { opacity: 0; }
+.play-button.is-playing.eye-pause-ready::before,
+.full-mode-play.eye-pause-ready::before {
+  position: absolute;
+  z-index: 1;
+  -webkit-clip-path: polygon(50% 0, 89% 22%, 89% 78%, 50% 100%, 11% 78%, 11% 22%);
+  clip-path: polygon(50% 0, 89% 22%, 89% 78%, 50% 100%, 11% 78%, 11% 22%);
+  background: #f6e2ed;
+  content: "";
+}
+.play-button.is-playing.eye-pause-ready::before { inset: 2px; box-shadow: 0 1px 3px rgba(44, 37, 51, 0.34); }
+.full-mode-play.eye-pause-ready::before { inset: 4px; box-shadow: 0 2px 4px rgba(44, 37, 51, 0.26); }
+.play-button.is-playing.eye-pause-ready::after,
+.full-mode-play.eye-pause-ready::after {
+  position: absolute;
+  z-index: 2;
+  border-radius: 7px;
+  background: #29252e;
+  content: "";
+  transform: translate3d(var(--eye-look-x, 0), var(--eye-look-y, 0), 0) skewX(-16deg) scaleY(var(--eye-squint, 1));
+  transform-origin: center;
+  will-change: transform;
+}
+.play-button.is-playing.eye-pause-ready::after { top: 9px; left: 7px; width: 5px; height: 12px; box-shadow: 12px 0 #29252e; }
+.full-mode-play.eye-pause-ready::after { top: 14px; left: 11px; width: 6px; height: 18px; box-shadow: 17px 0 #29252e; }
 @media (prefers-reduced-motion: reduce) {
-  .eye-pause-pupil,
-  .full-mode-play:hover .eye-pause-glyph,
-  .play-button:hover .eye-pause-glyph {
-    transform: none !important;
-  }
+  .play-button.is-playing.eye-pause-ready::after,
+  .full-mode-play.eye-pause-ready::after { transform: skewX(-16deg) !important; }
 }
 .sleep-timer-control {
   position: relative;
