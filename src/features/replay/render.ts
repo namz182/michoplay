@@ -246,13 +246,13 @@ export function drawStory(
   c.scale(canvas.width / 540, canvas.height / 960);
   drawBackgroundObjects(c, story.id, t, palette, reduce);
   // Carry MichoPlay's real app logo and wordmark into previews and exports.
-  if (images.has(REPLAY_LOGO_KEY)) art(c, images, REPLAY_LOGO_KEY, 183, 37, 34);
+  if (images.has(REPLAY_LOGO_KEY)) art(c, images, REPLAY_LOGO_KEY, 183, 25, 34);
   else {
     c.fillStyle = palette.mint;
     for (let i = 0; i < 5; i++)
-      c.fillRect(188 + i * 5, 50 - (i % 3) * 3, 2, 8 + (i % 3) * 5);
+      c.fillRect(188 + i * 5, 38 - (i % 3) * 3, 2, 8 + (i % 3) * 5);
   }
-  text(c, "MichoPlay", 228, 61, 18, palette.cream, 800, 155);
+  text(c, "MichoPlay", 228, 49, 18, palette.cream, 800, 155);
   c.save();
   c.globalAlpha = reduce ? 1 : ease(t / .65);
   switch (story.id) {

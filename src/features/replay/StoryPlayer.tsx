@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Download,
   ImageDown,
-  Maximize2,
   Pause,
   Play,
   RotateCcw,
@@ -47,6 +46,7 @@ export function StoryPlayer({
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
+    backdropCanvas = useRef<HTMLCanvasElement>(null),
     elapsed = useRef(0),
     previousTime = useRef(0),
     progressBars = useRef<(HTMLSpanElement | null)[]>([]),
@@ -196,6 +196,9 @@ export function StoryPlayer({
           reduce,
           cue,
         );
+        const backdropContext = backdropCanvas.current?.getContext("2d");
+        if (backdropContext && canvas.current)
+          backdropContext.drawImage(canvas.current, 0, 0, backdropCanvas.current!.width, backdropCanvas.current!.height);
       }
       progressBars.current.forEach((bar, i) => {
         if (bar)
@@ -332,6 +335,7 @@ export function StoryPlayer({
         }
       }}
     >
+      <canvas ref={backdropCanvas} className="replay-full-background" width={1080} height={1920} aria-hidden="true" />
       <div className="replay-immersive-glow" aria-hidden="true" />
       <div className="replay-player-shell">
         <header className="replay-player-toolbar">
@@ -355,19 +359,6 @@ export function StoryPlayer({
                 {paused ? <Play size={21} /> : <Pause size={21} />}
               </button>
             )}
-            <button
-              aria-label="Toggle fullscreen"
-              onClick={() => {
-                if (document.fullscreenElement)
-                  void document.exitFullscreen().catch(() => {});
-                else
-                  void dialog.current
-                    ?.requestFullscreen?.()
-                    .catch(() => setNotice("Fullscreen is unavailable."));
-              }}
-            >
-              <Maximize2 size={19} />
-            </button>
           </div>
         </header>
         <div className="replay-player-stage" hidden={finished}>
