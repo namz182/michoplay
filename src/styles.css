@@ -458,6 +458,9 @@ button:disabled {
   background: #1a191c;
   color: #b5b0ba;
 }
+.topbar .search-box {
+  background: rgba(255, 255, 255, 0.08);
+}
 .global-search {
   position: relative;
   z-index: 30;
@@ -12527,6 +12530,13 @@ body:has(.android-app),
     gap: 2px;
     padding: 1px 2px;
   }
+}
+
+/* Keep the search action visibly surfaced like the selected navigation button. */
+.android-app .mobile-bottom-nav .mobile-nav-search,
+.android-app .mobile-bottom-nav .mobile-nav-search.active {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
 }
 
 /* Landscape sheets stay centered and sized to the available height. */

@@ -1,5 +1,12 @@
 # MichoPlay release notes
 
+## 1.0.4
+
+### Replay and navigation
+
+- Keep Replay story timing, music, and kinetic slide transitions in sync.
+- Match the top navigation search field to the navigation button surface.
+
 ## 1.0.3
 
 ### Mobile and downloads
