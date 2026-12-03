@@ -123,8 +123,7 @@ export function exportVideo(
     if (audio) {
       mix = audio.createMix(data, stories);
       mix.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
-      const firstIndex = Math.max(0, data.stories.findIndex(story => story.id === stories[0].id));
-      drawStory(canvas, data, stories[0], 0, images, reduce, mix.trackFor(stories[0], firstIndex));
+      drawStory(canvas, data, stories[0], 0, images, reduce);
     }
   } catch (error) {
     stream.getTracks().forEach((track) => track.stop());
@@ -221,10 +220,6 @@ export function exportVideo(
           if (time < story.duration) break;
           time -= story.duration;
         }
-        const index = Math.max(
-          0,
-          data.stories.findIndex((story) => story.id === selected.id),
-        );
         drawStory(
           canvas,
           data,
@@ -232,7 +227,6 @@ export function exportVideo(
           time,
           images,
           reduce,
-          mix?.trackFor(selected, index),
         );
         onProgress(elapsed / duration);
         lastPaint = now;

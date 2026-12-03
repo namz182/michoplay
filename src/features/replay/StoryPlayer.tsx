@@ -32,6 +32,7 @@ import { useReducedMotion } from "./useReducedMotion";
 import { ReplayLoadingScreen } from "./ReplayLoadingScreen";
 import "./replay.css";
 const ReplayShareSheet = lazy(() => import("./ReplayShareSheet"));
+const STORY_END_HOLD_MS = 2500;
 
 export function StoryPlayer({
   data,
@@ -57,6 +58,7 @@ export function StoryPlayer({
     firstExport = useRef<HTMLButtonElement>(null),
     artworkTask = useRef<Promise<ArtworkMap>>(Promise.resolve(new Map())),
     lastWheel = useRef(0),
+    finaleTouchY = useRef<number | null>(null),
     dragMotion = useRef<{ y: number; at: number; velocity: number }>({ y: 0, at: 0, velocity: 0 }),
     dragAnimation = useRef<Animation | null>(null);
   const [index, setIndex] = useState(() => Math.max(0, data.stories.findIndex(item => item.id === initialStory))),
@@ -184,7 +186,9 @@ export function StoryPlayer({
         : 0;
       previousTime.current = now;
       if (!stopped)
-        elapsed.current = Math.min(story.duration, elapsed.current + delta);
+        elapsed.current = reduce
+          ? Math.min(story.duration, elapsed.current + delta)
+          : elapsed.current + delta;
       if (canvas.current && (now - lastPaint >= 1000 / 30 || stopped)) {
         lastPaint = now;
         drawStory(
@@ -194,7 +198,6 @@ export function StoryPlayer({
           reduce ? 2000 : elapsed.current,
           images.current,
           reduce,
-          cue,
         );
         const backdropContext = backdropCanvas.current?.getContext("2d");
         if (backdropContext && canvas.current)
@@ -202,25 +205,30 @@ export function StoryPlayer({
       }
       progressBars.current.forEach((bar, i) => {
         if (bar)
-          bar.style.transform = `scaleX(${i < index ? 1 : i > index ? 0 : Math.min(1, elapsed.current / story.duration)})`;
+          bar.style.transform = `scaleX(${i < index ? 1 : i > index ? 0 : Math.min(1, elapsed.current / (story.duration + (reduce ? 0 : STORY_END_HOLD_MS)))})`;
       });
-      if (!stopped && elapsed.current < story.duration)
+      if (!stopped && !reduce && elapsed.current >= story.duration + STORY_END_HOLD_MS) {
+        if (index < data.stories.length - 1) move(1);
+        else setFinished(true);
+        return;
+      }
+      if (!stopped && (!reduce || elapsed.current < story.duration))
         frame = requestAnimationFrame(tick);
     }
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [data, index, story, stopped, reduce, cue, artRevision, surfaceRevision]);
-  function settleDrag(offset: number, velocity = 0) {
+  function settleDrag(offset: number, velocity = 0, duration = 1.15) {
     const stage = canvas.current?.parentElement;
     if (!stage) return;
     dragAnimation.current?.cancel(); stage.style.transform = "";
     if (reduce || Math.abs(offset) < .5) return;
-    const frames: Keyframe[] = Array.from({ length: 25 }, (_, i) => {
-      const seconds = i / 24 * .38, frequency = 24;
+    const frames: Keyframe[] = Array.from({ length: 40 }, (_, i) => {
+      const seconds = i / 39 * duration, frequency = 10;
       const y = (offset + (velocity + frequency * offset) * seconds) * Math.exp(-frequency * seconds);
-      return { transform: `translateY(${i === 24 ? 0 : y}px)` };
+      return { transform: `translateY(${i === 39 ? 0 : y}px)` };
     });
-    dragAnimation.current = stage.animate(frames, { duration: 380, easing: "linear" });
+    dragAnimation.current = stage.animate(frames, { duration: duration * 1000, easing: "linear" });
   }
   function move(delta: number) {
     if (exporting || shareOpen || finished) return;
@@ -229,7 +237,7 @@ export function StoryPlayer({
       return;
     }
     const next = Math.max(0, Math.min(data.stories.length - 1, index + delta));
-    if (mobile && next !== index) settleDrag(delta > 0 ? 60 : -60);
+    if (next !== index) settleDrag(delta > 0 ? window.innerHeight * .32 : -window.innerHeight * .32);
     setIndex(next);
   }
   function again() {
@@ -238,6 +246,11 @@ export function StoryPlayer({
     setFinished(false);
     setPaused(false);
     setNotice("");
+  }
+  function backFromExport() {
+    elapsed.current = 0;
+    previousTime.current = 0;
+    setFinished(false);
   }
   async function toggleSound() {
     try {
@@ -470,7 +483,38 @@ export function StoryPlayer({
         {finished && (
           <div className="replay-finale-stack">
           <div className="replay-finale-brand"><img src="/michoplay-logo.svg" alt="" /><span>MichoPlay</span></div>
-          <section className="replay-finale" aria-label="Save your Replay">
+          <section className="replay-finale" aria-label="Save your Replay"
+            onWheel={event => {
+              if (event.deltaY < -24 && !exporting && !shareOpen) {
+                event.preventDefault();
+                backFromExport();
+              }
+            }}
+            onPointerDown={event => {
+              finaleTouchY.current = event.target instanceof HTMLElement && event.target.closest("button, input, select")
+                ? null
+                : event.clientY;
+              if (finaleTouchY.current !== null && event.pointerType === "touch")
+                event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerUp={event => {
+              const start = finaleTouchY.current;
+              finaleTouchY.current = null;
+              if (start !== null && start - event.clientY > 45 && !exporting && !shareOpen)
+                backFromExport();
+            }}
+            onPointerCancel={() => { finaleTouchY.current = null; }}
+            onTouchStart={event => {
+              finaleTouchY.current = event.target instanceof HTMLElement && event.target.closest("button, input, select")
+                ? null
+                : event.touches[0]?.clientY ?? null;
+            }}
+            onTouchEnd={event => {
+              const start = finaleTouchY.current;
+              finaleTouchY.current = null;
+              if (start !== null && start - (event.changedTouches[0]?.clientY ?? start) > 50 && !exporting && !shareOpen)
+                backFromExport();
+            }}>
             <div className="replay-finale-stats">
               <div>
                 <strong>{number(minutes(data.recap))}</strong>
@@ -583,7 +627,7 @@ export function StoryPlayer({
       </div>
       {shareOpen && dialog.current && <Suspense fallback={<div className="replay-share-opening" role="status">Opening sharing…</div>}>
         <ReplayShareSheet data={data} story={finished ? data.stories.find(item => item.id === "summary") ?? story : story}
-          cue={cue} artwork={artworkTask.current} container={dialog.current} onClose={() => setShareOpen(false)} />
+          artwork={artworkTask.current} container={dialog.current} onClose={() => setShareOpen(false)} />
       </Suspense>}
     </dialog>,
     document.body,

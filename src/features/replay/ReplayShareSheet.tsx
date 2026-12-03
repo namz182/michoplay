@@ -2,15 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { Drawer } from "vaul";
 import { Check, Copy, Download, Share2, X } from "lucide-react";
 import type { ArtworkMap } from "./render";
-import type { ReplaySnapshot, ReplayTrack, Story } from "./types";
+import type { ReplaySnapshot, Story } from "./types";
 import { canShareReplayImage, createReplayShareImage, michoplayWebsiteUrl, replayShareText, shareReplayImage } from "./share";
 import { saveReplay } from "./service";
 import { useReducedMotion } from "./useReducedMotion";
 import "./share.css";
 
 type Asset = { file: File; url: string };
-export default function ReplayShareSheet({ data, story, cue, artwork, container, onClose }: {
-  data: ReplaySnapshot; story: Story; cue?: ReplayTrack; artwork: Promise<ArtworkMap>;
+export default function ReplayShareSheet({ data, story, artwork, container, onClose }: {
+  data: ReplaySnapshot; story: Story; artwork: Promise<ArtworkMap>;
   container: HTMLElement; onClose: () => void;
 }) {
   const [asset, setAsset] = useState<Asset | null>(null), [error, setError] = useState("");
@@ -21,7 +21,7 @@ export default function ReplayShareSheet({ data, story, cue, artwork, container,
   useEffect(() => {
     let active = true, url = "";
     setError(""); setAsset(null);
-    void artwork.then(images => createReplayShareImage(data, story, images, cue)).then(blob => {
+    void artwork.then(images => createReplayShareImage(data, story, images)).then(blob => {
       if (!active) return;
       url = URL.createObjectURL(blob);
       setAsset({ file: new File([blob], `MichoPlay-Replay-${story.id}.png`, { type: "image/png" }), url });

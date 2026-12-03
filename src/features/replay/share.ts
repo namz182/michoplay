@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { michoplayWebsiteUrl } from "../../lib/app-links";
 import { drawStory, REPLAY_LOGO_KEY, storyDescription } from "./render";
 import type { ArtworkMap } from "./render";
-import type { ReplaySnapshot, ReplayTrack, Story } from "./types";
+import type { ReplaySnapshot, Story } from "./types";
 import { withReplayTimeout } from "./loading";
 
 export { michoplayWebsiteUrl };
@@ -10,7 +10,7 @@ export function replayShareText(data: ReplaySnapshot, story: Story) {
   return `My MichoPlay Replay — ${story.title}\n${storyDescription(story, data)}`;
 }
 /** Current-page artwork with a permanent, readable app identity and website footer. */
-export async function createReplayShareImage(data: ReplaySnapshot, story: Story, sourceImages: ArtworkMap, cue?: ReplayTrack): Promise<Blob> {
+export async function createReplayShareImage(data: ReplaySnapshot, story: Story, sourceImages: ArtworkMap): Promise<Blob> {
   const images = new Map(sourceImages);
   if (!images.has(REPLAY_LOGO_KEY)) {
     const logo = new Image(); logo.src = "/michoplay-logo.svg";
@@ -18,7 +18,7 @@ export async function createReplayShareImage(data: ReplaySnapshot, story: Story,
     images.set(REPLAY_LOGO_KEY, logo);
   }
   const scene = document.createElement("canvas"); scene.width = 1080; scene.height = 1920;
-  drawStory(scene, data, story, 2000, images, true, cue);
+  drawStory(scene, data, story, 2000, images, true);
   const canvas = document.createElement("canvas"); canvas.width = 1080; canvas.height = 1920;
   const c = canvas.getContext("2d");
   if (!c) throw new Error("Your share image couldn’t be created.");
