@@ -27,7 +27,7 @@ export default function ReplayShareSheet({ data, story, artwork, container, onCl
       setAsset({ file: new File([blob], `MichoPlay-Replay-${story.id}.png`, { type: "image/png" }), url });
     }).catch(failure => { if (active) setError(failure instanceof Error ? failure.message : "Your share image couldn’t be created. Try again."); });
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
-  }, [data, story, cue, artwork, attempt]);
+  }, [data, story, artwork, attempt]);
   async function act(action: "share" | "save" | "copy") {
     if (busy) return;
     setBusy(true); setNotice("");

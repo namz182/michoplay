@@ -5,6 +5,7 @@ import {
   minutes,
   number,
   personality,
+  cueForStory,
 } from "./model";
 import type { ReplaySnapshot, Story, StoryId } from "./types";
 export type ArtworkMap = Map<string, HTMLImageElement>;
@@ -202,6 +203,7 @@ export function drawStory(
   const c = canvas.getContext("2d");
   if (!c) return;
   const r = data.recap,
+    cue = cueForStory(data, story, data.stories.findIndex((item) => item.id === story.id)),
     t = reduce ? 2 : time / 1000,
     drift = reduce ? 0 : t,
     enter = reduce ? 1 : ease(t / 1.1),
