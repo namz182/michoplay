@@ -87,7 +87,9 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
       const mids = spectrum.slice(7, 20).reduce((total, value) => total + value, 0) / 13;
       const highs = spectrum.slice(20).reduce((total, value) => total + value, 0) / 12;
       const impact = playingRef.current ? Math.min(1, Math.max(low * 1.1, mids * 0.84, highs * 0.7)) : 0;
-      const scale = Math.min(width, height) * (0.385 + impact * 0.035);
+      // Keep the silhouette inside the stage while using the available height;
+      // the previous smaller scale made the visualizer look detached in full mode.
+      const scale = Math.min(width, height) * (0.46 + impact * 0.06);
       const centerX = width / 2;
       const centerY = height / 2;
       context.clearRect(0, 0, width, height);
@@ -119,8 +121,8 @@ export function ParticleVisualizer({ bands, playing }: { bands: number[]; playin
         dot.vy = (dot.vy + (targetY - dot.y) * 0.16 + forceY) * 0.72;
         dot.x += dot.vx;
         dot.y += dot.vy;
-        const size = 0.62 + band * 1.15 + impact * 0.38;
-        context.globalAlpha = 0.5 + band * 0.43 + edge * 0.07;
+        const size = 0.72 + band * 1.35 + impact * 0.45;
+        context.globalAlpha = Math.min(1, 0.72 + band * 0.24 + edge * 0.08);
         context.fillRect(centerX + dot.x * scale - size / 2, centerY + dot.y * scale - size / 2, size, size);
       }
       context.globalAlpha = 1;

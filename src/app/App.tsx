@@ -22,6 +22,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   AudioLines,
+  Columns2,
   ArrowRight,
   Disc3,
   Heart,
@@ -64,6 +65,7 @@ import {
   Github,
   Globe2,
   Bug,
+  ImageIcon,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { saveStoredData, stored } from "../lib/storage";
@@ -180,6 +182,8 @@ export default function App() {
   const [fullMode, setFullMode] = useState(false);
   const [fullModeLyrics, setFullModeLyrics] = useState(false);
   const [fullModeVisualizer, setFullModeVisualizer] = useState(false);
+  const [fullModeSplitLyrics, setFullModeSplitLyrics] = useState(false);
+  const [fullModeSideCollapsed, setFullModeSideCollapsed] = useState(false);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const [lyricsText, setLyricsText] = useState<string | null>(null);
@@ -503,6 +507,7 @@ export default function App() {
     setMobileLyricsExpanded(false);
     setMobilePlayerLyricsOpen(false);
     setFullModeLyrics(false);
+    setFullModeSplitLyrics(false);
   }, [
     history.index,
     page.section,
@@ -5765,22 +5770,74 @@ export default function App() {
                   <Minimize2 size={17} />
                   Exit full mode
                 </button>
+                <div className="full-mode-view-picker" role="group" aria-label="Full mode view">
+                  <button
+                    className={!fullModeVisualizer && !fullModeLyrics ? "active" : ""}
+                    aria-pressed={!fullModeVisualizer && !fullModeLyrics}
+                    title="Show album art"
+                    onClick={() => {
+                      setFullModeVisualizer(false);
+                      setFullModeLyrics(false);
+                      setFullModeSplitLyrics(false);
+                    }}
+                  >
+                    <ImageIcon size={15} />
+                    <span>Album art</span>
+                  </button>
+                  <button
+                    className={fullModeVisualizer ? "active" : ""}
+                    aria-pressed={fullModeVisualizer}
+                    title="Show visualizer"
+                    onClick={() => {
+                      setFullModeVisualizer(true);
+                      setFullModeLyrics(false);
+                      setFullModeSplitLyrics(false);
+                    }}
+                  >
+                    <AudioLines size={15} />
+                    <span>Visualizer</span>
+                  </button>
+                  <button
+                    className={fullModeLyrics && !fullModeSplitLyrics ? "active" : ""}
+                    aria-pressed={fullModeLyrics && !fullModeSplitLyrics}
+                    title="Show lyrics"
+                    onClick={() => {
+                      setFullModeVisualizer(false);
+                      setFullModeLyrics(true);
+                      setFullModeSplitLyrics(false);
+                    }}
+                  >
+                    <Mic2 size={15} />
+                    <span>Lyrics</span>
+                  </button>
+                  <button
+                    className={fullModeSplitLyrics ? "active" : ""}
+                    aria-pressed={fullModeSplitLyrics}
+                    title="Show split lyrics layout"
+                    onClick={() => {
+                      setFullModeVisualizer(false);
+                      setFullModeLyrics(true);
+                      setFullModeSplitLyrics(true);
+                    }}
+                  >
+                    <Columns2 size={15} />
+                    <span>Split</span>
+                  </button>
+                </div>
                 <button
-                  className={`full-mode-visualizer-toggle ${fullModeVisualizer ? "active" : ""}`}
-                  aria-pressed={fullModeVisualizer}
-                  title={fullModeVisualizer ? "Show album art" : "Show visualizer"}
-                  onClick={() => {
-                    setFullModeVisualizer((visible) => !visible);
-                    setFullModeLyrics(false);
-                  }}
+                  className="full-mode-queue-toggle"
+                  aria-pressed={!fullModeSideCollapsed}
+                  aria-label={fullModeSideCollapsed ? "Show queue sidebar" : "Hide queue sidebar"}
+                  title={fullModeSideCollapsed ? "Show queue sidebar" : "Hide queue sidebar"}
+                  onClick={() => setFullModeSideCollapsed((collapsed) => !collapsed)}
                 >
-                  <AudioLines size={16} />
-                  {fullModeVisualizer ? "Album art" : "Visualizer"}
+                  {fullModeSideCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+                  <span>{fullModeSideCollapsed ? "Show queue" : "Hide queue"}</span>
                 </button>
               </div>
             </header>
-            <div className="full-mode-layout">
-              <div className="full-mode-main">
+            <div className={`full-mode-layout ${fullModeSideCollapsed ? "side-collapsed" : ""}`}>
+              <div className={`full-mode-main ${fullModeSplitLyrics && fullModeLyrics ? "is-split-lyrics" : ""}`}>
                 {fullModeVisualizer && footerTrack ? (
                   <div className="full-mode-visualizer-wrap">
                     <ParticleVisualizer
@@ -5799,6 +5856,7 @@ export default function App() {
                       source={lyricsSource}
                       loading={lyricsLoading}
                       audioAmplitude={audioAmplitude}
+                      modeOverride={fullModeSplitLyrics ? "scroll" : undefined}
                       onImported={(result) =>
                         handleLyricsImported(footerTrack.id, result)
                       }
@@ -5820,6 +5878,14 @@ export default function App() {
                         <Music2 size={60} />
                       </div>
                     )}
+                  </div>
+                )}
+                {fullModeSplitLyrics && fullModeLyrics && footerTrack && (
+                  <div className="full-mode-split-art">
+                    <Cover
+                      className="full-mode-art"
+                      keys={[footerTrack.artworkKey]}
+                    />
                   </div>
                 )}
                 <div className="full-mode-song">
@@ -5871,6 +5937,7 @@ export default function App() {
                     onLyrics={() => {
                       setFullModeVisualizer(false);
                       setFullModeLyrics((open) => !open);
+                      setFullModeSplitLyrics(false);
                     }}
                   />
                   <div className="full-mode-seek">

@@ -218,10 +218,11 @@ function AssemblyLyrics({
 
 export function LyricsView({
   track, text, positionMs, isPlaying = false, offsetMs = 0, source, loading = false, audioAmplitude = 0,
-  expanded = false, preview = false, visible = true, onExpand, onClose, onSeek, onImported, onOffsetSaved,
+  expanded = false, preview = false, visible = true, modeOverride, onExpand, onClose, onSeek, onImported, onOffsetSaved,
 }: {
   track: Track; text: string; positionMs: number; isPlaying?: boolean; offsetMs?: number; source?: string | null; audioAmplitude?: number;
   loading?: boolean; expanded?: boolean; preview?: boolean; visible?: boolean; onExpand?: () => void;
+  modeOverride?: LyricsMode;
   onClose?: () => void; onSeek?: (positionMs: number) => void;
   onImported?: (result: LyricsData) => void; onOffsetSaved?: (offsetMs: number) => void;
 }) {
@@ -236,6 +237,7 @@ export function LyricsView({
   const seekTo = useCallback((positionMs: number) => onSeekRef.current?.(positionMs), []);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [mode, setMode] = useState<LyricsMode>("alternating");
+  const presentationMode = modeOverride ?? mode;
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LyricsSearchResult[]>([]);
@@ -358,10 +360,10 @@ export function LyricsView({
       <div><strong>Lyrics</strong>{source?.startsWith("LRCLIB:") ? <span>Imported from LRCLIB</span> : source === "YouTube:captions" ? <span>YouTube captions</span> : null}</div>
       <div className="lyrics-actions">
         <div className="lyrics-mode-picker" role="group" aria-label="Lyrics presentation">
-          <button className={mode === "scroll" ? "active" : ""} type="button" aria-label="Classic scrolling lyrics" title="Classic lyrics" aria-pressed={mode === "scroll"} onClick={() => setMode("scroll")}><Rows3 size={15} /></button>
-          <button className={mode === "alternating" ? "active" : ""} type="button" aria-label="Alternating side-block lyrics" title="Alternating lyrics" aria-pressed={mode === "alternating"} onClick={() => setMode("alternating")}><Columns2 size={15} /></button>
-          <button className={mode === "kinetic" ? "active" : ""} type="button" aria-label="Kinetic side-snap lyrics" title="Kinetic lyrics" aria-pressed={mode === "kinetic"} onClick={() => setMode("kinetic")}><Zap size={15} /></button>
-          <button className={mode === "assembly" ? "active" : ""} type="button" aria-label="Word assembly lyrics" title="Word assembly" aria-pressed={mode === "assembly"} onClick={() => setMode("assembly")}><Sparkles size={15} /></button>
+          <button className={presentationMode === "scroll" ? "active" : ""} type="button" aria-label="Classic scrolling lyrics" title="Classic lyrics" aria-pressed={presentationMode === "scroll"} onClick={() => setMode("scroll")}><Rows3 size={15} /><span>Scroll</span></button>
+          <button className={presentationMode === "alternating" ? "active" : ""} type="button" aria-label="Alternating side-block lyrics" title="Alternating lyrics" aria-pressed={presentationMode === "alternating"} onClick={() => setMode("alternating")}><Columns2 size={15} /><span>Sides</span></button>
+          <button className={presentationMode === "kinetic" ? "active" : ""} type="button" aria-label="Kinetic side-snap lyrics" title="Kinetic lyrics" aria-pressed={presentationMode === "kinetic"} onClick={() => setMode("kinetic")}><Zap size={15} /><span>Kinetic</span></button>
+          <button className={presentationMode === "assembly" ? "active" : ""} type="button" aria-label="Word assembly lyrics" title="Word assembly" aria-pressed={presentationMode === "assembly"} onClick={() => setMode("assembly")}><Sparkles size={15} /><span>Words</span></button>
         </div>
         {source === "YouTube:captions" && <button type="button" aria-label="Find song lyrics to replace captions" title="Find song lyrics" onClick={openSearch}><Search size={17} /></button>}
         <button type="button" className={draftOffsetMs !== offsetMs ? "lyrics-actions-unsaved" : undefined} aria-label={`${actionsOpen ? "Hide" : "Show"} lyrics actions${draftOffsetMs !== offsetMs ? ", unsaved timing changes" : ""}`} aria-expanded={actionsOpen} title={draftOffsetMs !== offsetMs ? "Unsaved timing changes" : actionsOpen ? "Hide actions" : "Lyrics actions"} onClick={toggleActions}><MoreHorizontal size={19} /></button>
@@ -411,8 +413,8 @@ export function LyricsView({
       </div>}
     </div> : <>
       {errorAlert}
-      {lines.length || plainLines.length ? lines.length && mode !== "scroll" ? (
-        mode === "alternating" ? <AlternatingLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} /> : mode === "kinetic" ? <KineticLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} audioAmplitude={audioAmplitude} /> : <AssemblyLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} />
+      {lines.length || plainLines.length ? lines.length && presentationMode !== "scroll" ? (
+        presentationMode === "alternating" ? <AlternatingLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} /> : presentationMode === "kinetic" ? <KineticLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} audioAmplitude={audioAmplitude} /> : <AssemblyLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} />
       ) : <LyricsLineList
         lines={lines}
         plainLines={plainLines}
