@@ -127,7 +127,10 @@ const LyricsLineList = memo(function LyricsLineList({
   }, [active, trackId, visible]);
 
   return <div ref={scrollRef} className="lyrics-scroll">
-    {lines.length ? lines.map((line, index) => <p key={`${line.timeMs}-${index}`} ref={index === active ? activeRef : undefined} className={`lyrics-line ${index === active ? "active" : index < active ? "past" : ""}`} role={onSeek ? "button" : undefined} tabIndex={onSeek ? 0 : undefined} onClick={onSeek ? () => onSeek(Math.max(0, line.timeMs + displayOffsetMs)) : undefined} onKeyDown={onSeek ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSeek(Math.max(0, line.timeMs + displayOffsetMs)); } } : undefined}>{line.text || "♪"}</p>) : plainLines.map((line, index) => <p key={index}>{line}</p>)}
+    {lines.length ? lines.map((line, index) => {
+      const shortLine = (line.text || "♪").trim().length <= 11;
+      return <p key={`${line.timeMs}-${index}`} ref={index === active ? activeRef : undefined} className={`lyrics-line ${shortLine ? "short" : ""} ${index === active ? "active" : index < active ? "past" : ""}`} role={onSeek ? "button" : undefined} tabIndex={onSeek ? 0 : undefined} onClick={onSeek ? () => onSeek(Math.max(0, line.timeMs + displayOffsetMs)) : undefined} onKeyDown={onSeek ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSeek(Math.max(0, line.timeMs + displayOffsetMs)); } } : undefined}>{line.text || "♪"}</p>;
+    }) : plainLines.map((line, index) => <p className={line.trim().length <= 11 ? "short" : undefined} key={index}>{line}</p>)}
   </div>;
 });
 
