@@ -2,6 +2,10 @@
 
 ## 1.0.4
 
+### Wrapped
+
+- Add MichoPlay Wrapped, a listening recap with top tracks and artists, animated stories, and shareable images.
+
 ### Replay and navigation
 
 - Keep Replay story timing, music, and kinetic slide transitions in sync.
