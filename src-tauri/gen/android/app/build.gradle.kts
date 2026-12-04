@@ -29,6 +29,18 @@ val releaseKeystoreProperties = Properties().apply {
 }
 
 android {
+    // Keep Android artifact names recognizable beside the desktop Tauri bundles.
+    // Flavor names (arm64, arm, x86, x86_64, universal) make the contained ABI clear.
+    applicationVariants.all {
+        val artifactVersion = versionName ?: "unknown"
+        val artifactFlavor = flavorName.ifBlank { "universal" }
+        outputs.all {
+            val apkOutput = this as com.android.build.gradle.api.ApkVariantOutput
+            apkOutput.outputFileName =
+                "MichoPlay_${artifactVersion}_android_${artifactFlavor}_${buildType.name}.apk"
+        }
+    }
+
     compileSdk = 37
     namespace = "app.michoplay.desktop"
     defaultConfig {
