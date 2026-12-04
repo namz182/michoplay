@@ -2418,10 +2418,13 @@ button:disabled {
 .full-mode-main.is-split-lyrics .full-mode-lyrics-wrap .lyrics-scroll p {
   position: relative;
   z-index: 0;
+  box-sizing: border-box;
+  margin-block: clamp(14px, 2.4vh, 28px);
+  padding-block: clamp(8px, 1.6vh, 18px);
   width: min(100%, 760px);
   color: rgba(248, 247, 244, 0.72);
   font-size: clamp(22px, 3.2vw, 38px);
-  line-height: 1.38;
+  line-height: 1.46;
   opacity: 0.35;
   text-align: left;
   scroll-snap-align: center;
@@ -2442,7 +2445,7 @@ button:disabled {
   color: #f8f7f4;
   filter: none;
   opacity: 1;
-  transform: translateY(-5px) translateZ(0) scale(1.08);
+  transform: translateY(-4px) translateZ(0) scale(1.04);
 }
 .full-mode-main.is-split-lyrics .full-mode-lyrics-wrap .lyrics-scroll p.past {
   filter: blur(1.2px);
