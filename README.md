@@ -205,9 +205,17 @@ npm run tauri build -- --bundles dmg
 
 Build APKs for local installation/testing:
 
+universal
 ```sh
 npm run tauri android build -- --apk
 ```
+Split APKs contain one architecture each
+```sh
+npm run tauri android build -- --apk --split-per-abi
+```
+
+A universal APK contains all four Android CPU architectures and can exceed 200 MB. Split APKs contain one architecture each; ARM64 is the usual choice for modern phones. For Google Play, use the AAB command below so Play delivers only the required architecture.
+
 
 Build an Android App Bundle for store distribution:
 
