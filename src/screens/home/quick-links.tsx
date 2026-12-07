@@ -1,4 +1,4 @@
-import { Disc3, Heart, Music2, Youtube } from "lucide-react";
+import { Compass, Disc3, Heart, Music2, Youtube } from "lucide-react";
 import { Cover } from "../../app/Artwork";
 
 type Section = "Songs";
@@ -8,6 +8,7 @@ export function HomeQuickLinks({
   onNavigate,
   onYoutube,
   onSpotify,
+  onDiscover,
   favoriteCount,
   onFavorites,
 }: {
@@ -16,6 +17,7 @@ export function HomeQuickLinks({
   onNavigate: (section: Section) => void;
   onYoutube: () => void;
   onSpotify?: () => void;
+  onDiscover?: (query?: string) => void;
   onFavorites: () => void;
 }) {
   return (
@@ -57,6 +59,10 @@ export function HomeQuickLinks({
         </span>
       </button>
 
+      {onDiscover && <button className="home-quick-card home-discover-link" onClick={() => onDiscover()}>
+        <span className="home-quick-art"><Compass size={22} /></span>
+        <span><strong>Discover</strong><small>Find songs and explore more</small></span>
+      </button>}
       {onSpotify && (
         <button
           className="home-quick-card home-spotify-link"

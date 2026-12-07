@@ -1,5 +1,5 @@
 import { LyricsBadge } from "../../components/LyricsBadge";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { Clock3, Heart, MoreHorizontal, Pause, Play } from "lucide-react";
 import type { PlayerSnapshot, Track } from "../../lib/api";
@@ -8,7 +8,7 @@ import { Empty } from "../../components/EmptyState";
 
 function time(ms: number) { const seconds = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`; }
 
-export const TrackRows = memo(function TrackRows({ items, player, favorites, compact, rowHeight: rowHeightOverride, playCounts, showPlayCount = false, onPlay, onFavorite, onMenu, emptyTitle, emptyMessage, emptyAction }: { items: Track[]; player: PlayerSnapshot; favorites: Set<number>; compact: boolean; rowHeight?: number; playCounts?: Map<number, number>; showPlayCount?: boolean; onPlay: (track: Track) => void; onFavorite: (id: number) => void; onMenu: (track: Track, event: MouseEvent) => void; emptyTitle: string; emptyMessage: string; emptyAction?: ReactNode }) {
+function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHeightOverride, playCounts, showPlayCount = false, onPlay, onFavorite, onMenu, emptyTitle, emptyMessage, emptyAction }: { items: Track[]; player: Pick<PlayerSnapshot, "currentTrackId" | "isPlaying">; favorites: Set<number>; compact: boolean; rowHeight?: number; playCounts?: Map<number, number>; showPlayCount?: boolean; onPlay: (track: Track) => void; onFavorite: (id: number) => void; onMenu: (track: Track, event: MouseEvent) => void; emptyTitle: string; emptyMessage: string; emptyAction?: ReactNode }) {
   const [dismissedPlayControl, setDismissedPlayControl] = useState<number | null>(null);
   const [range, setRange] = useState({ start: 0, end: 80 });
   const listRef = useRef<HTMLDivElement>(null);
@@ -93,4 +93,18 @@ export const TrackRows = memo(function TrackRows({ items, player, favorites, com
   const visibleEnd = Math.min(items.length, visibleStart + windowSize);
   const visibleItems = items.slice(visibleStart, visibleEnd);
   return <div className="track-table" role="table" aria-label="Songs"><div className="table-head" role="row"><span role="columnheader">#</span><span role="columnheader">Title</span><span role="columnheader">Album</span><span role="columnheader">Artist</span><span role="columnheader"><Clock3 size={13}/></span></div>{items.length ? <div ref={listRef} className="track-list virtual-track-list" role="rowgroup" style={{ height: items.length * rowHeight, position: "relative" }}>{visibleItems.map((track, offset) => { const index = visibleStart + offset; const active = player.currentTrackId === track.id && player.isPlaying; const playCount = playCounts?.get(track.id) ?? 0; const playControlDismissed = dismissedPlayControl === track.id; const playTrack = () => { setDismissedPlayControl(track.id); onPlay(track); }; const favorite = favorites.has(track.id); return <div role="row" key={track.id} className={`track-row ${player.currentTrackId === track.id ? "playing" : ""} ${playControlDismissed ? "suppress-row-play" : ""}`} style={{ position: "absolute", top: index * rowHeight, left: 0, right: 0, height: rowHeight }} onMouseLeave={() => { if (playControlDismissed) setDismissedPlayControl(null); }} onContextMenu={(event) => onMenu(track, event)}><button className="track-number" aria-label={`${active ? "Pause" : "Play"} ${track.title}`} onClick={playTrack}>{active ? <span className="playing-animation" aria-label="Playing"><i/><i/><i/></span> : <span className="row-index">{index + 1}</span>}{active ? <Pause className="row-play" size={15} fill="currentColor"/> : <Play className="row-play" size={15} fill="currentColor"/>}</button><div className="track-title-cell" role="cell"><Cover className="row-cover" keys={[track.artworkKey]}/><button className="track-name" onClick={playTrack}><strong>{track.title}</strong><small>{track.hasLyrics && <LyricsBadge />}{track.artist}{showPlayCount && playCount > 0 && <span className="track-play-count"> · {playCount} {playCount === 1 ? "play" : "plays"}</span>}</small></button></div><span className="track-album" role="cell">{track.album}</span><span className="track-artist-cell" role="cell">{track.artist}</span><span className="track-actions" role="cell"><button className={`row-action favorite-action ${favorite ? "selected" : ""}`} aria-label={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => onFavorite(track.id)}><Heart size={15} fill={favorite ? "currentColor" : "none"}/></button><span className="track-duration">{time(track.durationMs)}</span><button className="row-action menu-trigger" aria-label={`Actions for ${track.title}`} onClick={(event) => onMenu(track, event)}><MoreHorizontal size={17}/></button></span></div>;})}</div> : <Empty title={emptyTitle} description={emptyMessage} action={emptyAction}/>}</div>;
-});
+}
+
+const MemoTrackRows = memo(TrackRowsContent);
+type TrackRowsProps = Parameters<typeof TrackRowsContent>[0];
+export function TrackRows(props: TrackRowsProps) {
+  const latest = useRef(props);
+  useLayoutEffect(() => { latest.current = props; });
+  const player = useMemo(() => ({ currentTrackId: props.player.currentTrackId, isPlaying: props.player.isPlaying }), [props.player.currentTrackId, props.player.isPlaying]);
+  const actions = useMemo(() => ({
+    onPlay: (...args: Parameters<TrackRowsProps["onPlay"]>) => latest.current.onPlay(...args),
+    onFavorite: (...args: Parameters<TrackRowsProps["onFavorite"]>) => latest.current.onFavorite(...args),
+    onMenu: (...args: Parameters<TrackRowsProps["onMenu"]>) => latest.current.onMenu(...args),
+  }), []);
+  return <MemoTrackRows {...props} {...actions} player={player} />;
+}

@@ -54,3 +54,7 @@ Thumbs.db
 *.AppImage
 *.dmg
 *.msi
+
+# External API and backend workspaces
+/michoplay-api/
+/backend/

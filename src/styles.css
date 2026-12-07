@@ -4101,6 +4101,134 @@ button:disabled {
     height: 29px;
   }
 }
+
+/* Discover search, browse entry, and home shelf */
+.topbar .global-search-wrap {
+  display: flex;
+  width: min(466px, 70%);
+  max-width: 466px;
+  min-width: 0;
+  flex: 0 1 466px;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto;
+}
+.topbar .global-search-wrap .global-search {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  flex: 1;
+  margin: 0;
+}
+.global-search-browse {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e4e0e7;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.global-search-browse:hover,
+.global-search-browse:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  transform: scale(1.04);
+}
+.global-discovery-search-group { padding-bottom: 3px; }
+.global-search-discovery-skeleton {
+  display: grid;
+  min-height: 54px;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-content: center;
+  gap: 6px 11px;
+  padding: 5px 8px;
+}
+.global-search-discovery-skeleton > span,
+.global-search-discovery-skeleton > i {
+  display: block;
+  background: linear-gradient(100deg, #252329 20%, #39343e 42%, #252329 64%);
+  background-size: 220% 100%;
+  animation: youtube-shimmer 1.5s ease-in-out infinite;
+}
+.global-search-discovery-skeleton > span {
+  width: 42px;
+  height: 42px;
+  grid-row: span 2;
+  border-radius: 4px;
+}
+.global-search-discovery-skeleton > i {
+  width: 68%;
+  height: 8px;
+  align-self: end;
+  border-radius: 4px;
+}
+.global-search-discovery-skeleton > i:last-child {
+  width: 38%;
+  height: 6px;
+  align-self: start;
+}
+.home-discover-shelf { margin: 24px 0 27px; }
+.home-discover-prompts { gap: 12px; }
+.home-discover-card {
+  position: relative;
+  display: flex;
+  flex: 0 0 clamp(184px, 22cqi, 220px);
+  min-height: 146px;
+  align-items: flex-start;
+  padding: 16px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--brand-highlight) 28%, var(--surface-soft));
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.home-discover-card:nth-child(even) { background: color-mix(in srgb, var(--blush) 28%, var(--surface-soft)); }
+.home-discover-card:hover { filter: brightness(.96); }
+.home-discover-card strong {
+  position: relative;
+  z-index: 1;
+  max-width: 62%;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: normal;
+}
+.home-discover-card-art {
+  position: absolute;
+  right: 13px;
+  bottom: -19px;
+  display: grid;
+  width: 108px;
+  height: 124px;
+  place-items: center;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  box-shadow: 0 4px 10px #0003;
+  transform: rotate(12deg);
+}
+.home-discover-card:nth-child(odd) .home-discover-card-art { color: color-mix(in srgb, var(--blush) 74%, var(--surface-soft)); }
+.home-discover-card:nth-child(even) .home-discover-card-art { color: color-mix(in srgb, var(--brand-highlight) 74%, var(--surface-soft)); }
+@media (max-width: 560px) {
+  .home-discover-card { flex-basis: 184px; min-height: 132px; padding: 13px; }
+  .home-discover-card strong { font-size: 15px; }
+  .home-discover-card-art { right: 10px; bottom: -18px; width: 96px; height: 110px; }
+}
+@media (max-width: 560px) {
+  .topbar .global-search-wrap { width: auto; max-width: none; flex: 1 1 auto; gap: 5px; margin: 0 0 0 6px; }
+  .global-search-browse { width: 34px; height: 34px; flex-basis: 34px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .global-search-browse,
+  .global-search-discovery-skeleton > span,
+  .global-search-discovery-skeleton > i { transition: none; animation: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -12663,3 +12791,26 @@ body:has(.android-app),
     padding-block: 4px;
   }
 }
+
+.mobile-search-toolbar { display: flex; align-items: center; gap: 10px; margin: 14px 18px 20px; }
+.mobile-search-toolbar .mobile-search-input { flex: 1; min-width: 0; margin: 0; min-height: 52px; }
+.mobile-search-toolbar .mobile-search-input input { font-size: 14px; }
+.mobile-discover-browse { padding: 0 18px 22px; }
+.mobile-discover-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.mobile-discover-heading h2 { font-weight: 750; font-size: 22px; margin: 0; letter-spacing: -.6px; }
+.mobile-discover-heading > button { flex-shrink: 0; background: transparent; border: 0; padding: 10px 0 10px 10px; color: var(--brand-highlight); font-size: 12px; font-weight: 650; cursor: pointer; }
+.mobile-discovery-search-results .mobile-discover-heading { margin-bottom: 8px; }
+.mobile-discovery-search-results .mobile-discover-heading h2 { margin: 0; font-size: 16px; }
+.mobile-discovery-download { flex: 0 0 40px; min-height: 44px; display: grid; place-items: center; border: 0; background: transparent; color: var(--brand-highlight); cursor: pointer; }
+.mobile-discovery-search-results .mobile-youtube-search-result { display: flex; align-items: center; }
+.mobile-discovery-search-results .mobile-youtube-search-open { flex: 1; min-width: 0; }
+.android-app .mobile-discover-browse .discover-category-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.android-app .mobile-discover-browse .home-discover-card { height: 72px; min-height: 72px; padding: 8px; min-width: 0; flex-basis: auto; }
+.android-app .mobile-discover-browse .home-discover-card strong { font-size: 12px; line-height: 1.2; max-width: 100%; }
+.android-app .mobile-discover-browse .home-discover-card-art { width: 45px; height: 50px; right: 2px; bottom: -11px; opacity: .8; }
+.android-app .mobile-discover-browse .home-discover-card-art svg { width: 23px; height: 23px; }
+.mobile-discover-browse { padding-bottom: 16px; }
+.mobile-discover-browse .mobile-discover-heading { margin-bottom: 10px; }
+.mobile-discover-browse .mobile-discover-heading h2 { font-size: 18px; }
+.mobile-discover-browse .discovery-shelf { margin: 19px 0 25px; }
+.mobile-discover-browse .discovery-shelf > h2 { font-size: 18px; }

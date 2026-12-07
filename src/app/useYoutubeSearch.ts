@@ -34,12 +34,14 @@ export function useYoutubeSearch(options: Options) {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const version = useRef(0);
+  const enrichmentTimer = useRef<number | undefined>(undefined);
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
   useEffect(() => {
     const query = options.query.trim();
     const requestVersion = ++version.current;
+    setLoadingMore(false);
     if (!options.enabled || query.length < options.minimumQueryLength) {
       setResults([]);
       setVisibleLimit(options.initialLimit);
@@ -83,7 +85,11 @@ export function useYoutubeSearch(options: Options) {
           setVisibleLimit(options.initialLimit);
           setHasMore(more);
           options.cache.current.set(cacheKey, { results: items, hasMore: more, savedAt: Date.now() });
-          optionsRef.current.onEnrich(query, 0, items);
+          // Caption probing runs another native search. Wait for the user to settle
+          // on these results instead of probing each intermediate query.
+          enrichmentTimer.current = window.setTimeout(() => {
+            if (version.current === requestVersion) optionsRef.current.onEnrich(query, 0, items);
+          }, 1200);
         })
         .catch(() => {
           if (version.current !== requestVersion) return;
@@ -96,7 +102,11 @@ export function useYoutubeSearch(options: Options) {
           if (version.current === requestVersion) setSearching(false);
         });
     }, options.debounceMs);
-    return () => window.clearTimeout(timer);
+    return () => {
+      version.current += 1;
+      window.clearTimeout(timer);
+      window.clearTimeout(enrichmentTimer.current);
+    };
   }, [
     options.query,
     options.enabled,

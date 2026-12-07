@@ -9,6 +9,7 @@ export type Section =
   | "Folders"
   | "Favorites"
   | "Recently Played"
+  | "Discover"
   | "Spotify"
   | "Replay"
   | "Settings";

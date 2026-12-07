@@ -3,6 +3,8 @@ import { loadLaunchView } from "./launchView";
 import { samePlayerSnapshot } from "./playerSnapshot";
 import {
   Fragment,
+  lazy,
+  Suspense,
   startTransition,
   useCallback,
   useDeferredValue,
@@ -25,6 +27,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   AudioLines,
+  Compass,
+  Radio,
   ArrowRight,
   Disc3,
   Heart,
@@ -97,7 +101,9 @@ import { youtubeDownloadErrorText } from "../lib/youtube-size";
 import { Cover, useArtwork } from "./Artwork";
 import { LyricsBadge } from "../components/LyricsBadge";
 import { LyricsView } from "../screens/lyrics/LyricsView";
-import { SpotifyImportScreen } from "../screens/spotify/SpotifyImportScreen";
+import { discovery as discoveryApi } from "../lib/discovery";
+import type { DiscoveryTrack } from "../lib/discovery-contract";
+import { matchYoutubeSong, songQuery } from "../lib/catalogue-downloads";
 import { PlaylistSelection } from "../components/downloads/PlaylistSelection";
 import { DownloadCard } from "../components/downloads/DownloadCard";
 import { DownloadProgressList } from "../components/downloads/DownloadProgressList";
@@ -160,6 +166,9 @@ import {
   michoplayWebsiteUrl,
   defaultVolume,
 } from "./utils";
+
+const DiscoverScreen = lazy(() => import("../screens/discover/DiscoverScreen").then((module) => ({ default: module.DiscoverScreen })));
+const SpotifyImportScreen = lazy(() => import("../screens/spotify/SpotifyImportScreen").then((module) => ({ default: module.SpotifyImportScreen })));
 
 export default function App({ initialTracks, cachedTracksRequest }: {
   initialTracks: Track[];
@@ -274,6 +283,20 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const seekCommitVersion = useRef(0);
   const [search, setSearch] = useState(launchView.search);
   const [searchOpen, setSearchOpen] = useState(launchView.searchOpen);
+  const [discoveryTracks, setDiscoveryTracks] = useState<DiscoveryTrack[]>([]);
+  const [discoverySearching, setDiscoverySearching] = useState(false);
+  const [discoverySearchError, setDiscoverySearchError] = useState("");
+  const [discoveryInitialQuery, setDiscoveryInitialQuery] = useState("");
+  const [discoveryInitialTrack, setDiscoveryInitialTrack] = useState<DiscoveryTrack | null>(null);
+  const [discoveryInitialLocalTrack, setDiscoveryInitialLocalTrack] = useState<Track | null>(null);
+  const [discoverySeedOverride, setDiscoverySeedOverride] = useState("");
+  const [visitedCatalogue, setVisitedCatalogue] = useState({ discover: page.section === "Discover", spotify: page.section === "Spotify" });
+  useEffect(() => {
+    if (page.section === "Discover") setVisitedCatalogue((prior) => prior.discover ? prior : { ...prior, discover: true });
+    if (page.section === "Spotify") setVisitedCatalogue((prior) => prior.spotify ? prior : { ...prior, spotify: true });
+  }, [page.section]);
+  const [discoveryBrowseRequest, setDiscoveryBrowseRequest] = useState(0);
+  const [discoverySearchRequest, setDiscoverySearchRequest] = useState(0);
   const [foldersSearch, setFoldersSearch] = useState("");
   const [globalYoutubeSearchEnabled, setGlobalYoutubeSearchEnabled] = useState(
     () => stored("global-youtube-search-enabled", true),
@@ -295,7 +318,23 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   });
   const [inlineSearch, setInlineSearch] = useState(launchView.inlineSearch);
   const [playlistSearchOpen, setPlaylistSearchOpen] = useState(launchView.playlistSearchOpen);
-  const [message, setMessage] = useState("");
+  const [message, setMessageState] = useState("");
+  const messageTimeout = useRef<number | null>(null);
+  const setMessage = useCallback((next: string) => {
+    if (messageTimeout.current !== null) {
+      window.clearTimeout(messageTimeout.current);
+      messageTimeout.current = null;
+    }
+    setMessageState(next);
+  }, []);
+  const showToast = useCallback((next: string) => {
+    setMessage(next);
+    if (!next) return;
+    messageTimeout.current = window.setTimeout(() => {
+      messageTimeout.current = null;
+      setMessageState((current) => (current === next ? "" : current));
+    }, 4500);
+  }, [setMessage]);
   const [scanning, setScanning] = useState(false);
   const [scanNotificationDismissed, setScanNotificationDismissed] =
     useState(false);
@@ -309,6 +348,12 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   useEffect(() => {
     if (scanning) setScanNotificationDismissed(false);
   }, [scanning]);
+  useEffect(() => {
+    return () => {
+      if (messageTimeout.current !== null)
+        window.clearTimeout(messageTimeout.current);
+    };
+  }, []);
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
@@ -546,7 +591,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       timer = window.setTimeout(persist, 300);
     };
     const onVisibility = () => { if (document.visibilityState === "hidden") persist(); };
-    persist();
+    onScroll();
     content?.addEventListener("scroll", onScroll, { passive: true });
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", persist);
@@ -678,9 +723,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     onLoadMoreError: () =>
       setMessage("Couldn't load more YouTube results. Try again."),
   });
+  const globalSearchActive = isAndroid ? mobileTab === "search" : searchOpen;
   const globalYoutubeSearch = useYoutubeSearch({
     query: search,
-    enabled: isTauri() && globalYoutubeSearchEnabled,
+    enabled: globalSearchActive && isTauri() && globalYoutubeSearchEnabled,
     online: browserOnline,
     cache: youtubeSearchCache,
     initialLimit: youtubeGlobalInitialResultLimit,
@@ -695,6 +741,29 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     onLoadMoreError: () =>
       setMessage("Couldn't load more YouTube results. Try again."),
   });
+  useEffect(() => {
+    const query = search.trim();
+    if (!globalSearchActive || query.length < 2) {
+      setDiscoveryTracks([]);
+      setDiscoverySearching(false);
+      setDiscoverySearchError("");
+      return;
+    }
+    const controller = new AbortController();
+    setDiscoveryTracks([]);
+    setDiscoverySearching(true);
+    setDiscoverySearchError("");
+    const timer = window.setTimeout(() => {
+      void discoveryApi.search(query, "", controller.signal).then((response) => {
+        if (!controller.signal.aborted) setDiscoveryTracks(response.tracks);
+      }).catch((reason: unknown) => {
+        if (!controller.signal.aborted) setDiscoverySearchError(reason instanceof Error ? reason.message : "Discovery is unavailable.");
+      }).finally(() => {
+        if (!controller.signal.aborted) setDiscoverySearching(false);
+      });
+    }, 450);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [search, globalSearchActive]);
   const youtubeResults = folderYoutubeSearch.results;
   const setYoutubeResults = folderYoutubeSearch.setResults;
   const youtubeSearching = folderYoutubeSearch.searching;
@@ -796,11 +865,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         ),
       );
       setMetadataTrack(null);
-      setMessage(
-        updated.savedToFile
-          ? "Metadata saved to the song file."
-          : `Metadata saved in MichoPlay. The song file was not changed: ${updated.writeError || "Android denied write access."}`,
-      );
+      if (updated.savedToFile) showToast("Metadata saved to the song file.");
+      else
+        setMessage(
+          `Metadata saved in MichoPlay. The song file was not changed: ${updated.writeError || "Android denied write access."}`,
+        );
     } catch (error) {
       setMetadataError(String(error));
     } finally {
@@ -901,7 +970,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         )
         .map((track) => track.id);
       if (newIds.length)
-        setMessage(
+        showToast(
           `Saved ${newIds.length} ${newIds.length === 1 ? "song" : "songs"} to Music/MichoPlay`,
         );
       return scanned;
@@ -1804,6 +1873,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     };
   }, [confirmationBusy]);
 
+  const discoverBackRef = useRef<(() => boolean) | null>(null);
+  const discoverForwardRef = useRef<(() => boolean) | null>(null);
+  const [discoverNavigation, setDiscoverNavigation] = useState({ canGoBack: false, canGoForward: false });
   const backActionRef = useRef<() => void>(() => {});
   backActionRef.current = () => {
       const replay = document.querySelector<HTMLDialogElement>("dialog.replay-dialog[open]");
@@ -1846,6 +1918,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         setPlaylistActionsOpen(false);
         return;
       }
+      if (page.section === "Discover" && discoverBackRef.current?.()) return;
       if (history.index > 0) {
         travel(-1);
         return;
@@ -2157,7 +2230,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         setRoots((prior) => [
           ...new Set([...prior, ...scanned.map((track) => track.rootPath)]),
         ]);
-        setMessage(
+        showToast(
           `Opened ${supported.length} ${supported.length === 1 ? "song" : "songs"}.`,
         );
         return;
@@ -2184,9 +2257,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       setRoots((prior) =>
         prior.includes(musicDirectory) ? prior : [...prior, musicDirectory],
       );
-      setMessage(
-        `Imported ${imported} ${imported === 1 ? "song" : "songs"}.${failures.length ? ` ${failures.length} file${failures.length === 1 ? "" : "s"} skipped.` : ""}`,
-      );
+      const importMessage = `Imported ${imported} ${imported === 1 ? "song" : "songs"}.${failures.length ? ` ${failures.length} file${failures.length === 1 ? "" : "s"} skipped.` : ""}`;
+      if (failures.length) setMessage(importMessage);
+      else showToast(importMessage);
     } catch (error) {
       setMessage(`Music import failed: ${String(error)}`);
     } finally {
@@ -2337,6 +2410,21 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     });
   }
 
+  async function requestDiscoveryDownload(track: DiscoveryTrack) {
+    const song = { title: track.name, artist: track.artist, durationSeconds: track.duration_ms > 0 ? track.duration_ms / 1000 : null };
+    try {
+      const candidates = await api.youtubeSearch(songQuery(song), 10, 0, false, false);
+      const candidate = matchYoutubeSong(song, candidates);
+      if (!candidate) {
+        setMessage(`Couldn't find a confident YouTube match for ${track.name}.`);
+        return;
+      }
+      await queueYoutubeDownload({ ...candidate, title: track.name, artist: track.artist }, undefined, undefined, true);
+    } catch {
+      setMessage("Couldn't find a download source. Check your connection and try again.");
+    }
+  }
+
   async function queueSelectedPlaylistSongs(songs: YoutubeSearchResult[]) {
     const playlist = playlistSelection;
     setPlaylistSelection(null);
@@ -2366,7 +2454,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       setPanelView("downloads");
       setShowPanel(true);
       if (queued > 0)
-        setMessage(
+        showToast(
           `Added ${queued} ${queued === 1 ? "song" : "songs"} from “${playlist.title}”.`,
         );
     }
@@ -2480,7 +2568,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           setTracks(scanned);
           setPlayer(await api.state());
           setRoots(nextRoots);
-          setMessage(
+          showToast(
             `Added ${count} ${count === 1 ? "song" : "songs"} from ${name}.`,
           );
         })
@@ -2506,7 +2594,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           ...paths.map((path) => path.replace(/[\\/][^\\/]+$/, "")),
         ]),
       ]);
-      setMessage(
+      showToast(
         `Added ${paths.length} selected ${paths.length === 1 ? "song" : "songs"} and scanned their folders.`,
       );
     } catch (error) {
@@ -2532,6 +2620,57 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       section: "Playlists",
       detail: { kind: "playlist", key: youtube.id, title: youtube.name },
     }, isAndroid ? "youtube" : "home");
+  }
+  function openDiscoverPage() {
+    openDiscoverBrowse();
+  }
+  function openDiscoverBrowse(seedArtist = "") {
+    setDiscoverySearchRequest(0);
+    setDiscoveryInitialTrack(null);
+    setDiscoveryInitialLocalTrack(null);
+    setDiscoveryInitialQuery("");
+    setDiscoverySeedOverride(seedArtist.trim());
+    setSearchOpen(false);
+    setDiscoveryBrowseRequest((current) => current + 1);
+    navigate({ section: "Discover" });
+  }
+  function openDiscoverSearch(query?: string) {
+    if (!query?.trim()) {
+      openDiscoverBrowse();
+      return;
+    }
+    setDiscoveryInitialTrack(null);
+    setDiscoveryInitialLocalTrack(null);
+    setDiscoverySeedOverride("");
+    setDiscoveryBrowseRequest(0);
+    setSearchOpen(false);
+    setDiscoveryInitialQuery(query.trim());
+    setDiscoverySearchRequest((current) => current + 1);
+    navigate({ section: "Discover" });
+  }
+  function openDiscoveryTrack(track: DiscoveryTrack) {
+    setDiscoveryInitialTrack(track);
+    setDiscoveryInitialLocalTrack(null);
+    setDiscoverySeedOverride("");
+    setDiscoveryInitialQuery("");
+    setDiscoveryBrowseRequest(0);
+    setDiscoverySearchRequest((current) => current + 1);
+    navigate({ section: "Discover" });
+  }
+  function openLocalTrackRadio(track: Track) {
+    setMenu(null);
+    setDiscoveryInitialTrack(null);
+    setDiscoveryInitialLocalTrack(track);
+    setDiscoveryInitialQuery("");
+    setDiscoverySeedOverride("");
+    setDiscoveryBrowseRequest(0);
+    setSearchOpen(false);
+    setDiscoverySearchRequest((current) => current + 1);
+    navigate({ section: "Discover" });
+  }
+  function openLocalArtistsLike(track: Track) {
+    setMenu(null);
+    openDiscoverBrowse(track.artist);
   }
   function openSpotifyPage() {
     navigate({ section: "Spotify" });
@@ -2580,7 +2719,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       const remaining = await api.deleteTrack(track.id);
       setTracks(remaining);
       setPlayer(await api.state());
-      setMessage(`Deleted “${track.title}” from your device.`);
+      showToast(`Deleted “${track.title}” from your device.`);
       return true;
     } catch (error) {
       if (isAndroid) setMessage(String(error));
@@ -2775,6 +2914,28 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         ),
     [listeningHistory, trackMap, hiddenTrackSet],
   );
+  const listeningArtistSeeds = useMemo(() => {
+    const knownArtist = (value: string) => value.trim() && !/^(unknown(?: artist)?|n\/a|none|null|-)$/i.test(value.trim());
+    const scores = new Map<string, { name: string; playCount: number; lastPlayedAt: number }>();
+    for (const entry of listeningHistory) {
+      const name = trackMap.get(entry.trackId)?.artist.trim() ?? "";
+      if (!knownArtist(name)) continue;
+      const key = name.toLocaleLowerCase();
+      const score = scores.get(key) ?? { name, playCount: 0, lastPlayedAt: 0 };
+      score.playCount += Math.max(0, entry.playCount || 0);
+      score.lastPlayedAt = Math.max(score.lastPlayedAt, entry.lastPlayedAt || 0);
+      scores.set(key, score);
+    }
+    if (!scores.size) {
+      for (const track of tracks) {
+        const name = track.artist.trim();
+        if (knownArtist(name) && !scores.has(name.toLocaleLowerCase())) scores.set(name.toLocaleLowerCase(), { name, playCount: 0, lastPlayedAt: 0 });
+      }
+    }
+    return [...scores.values()].sort((a, b) => b.playCount - a.playCount || b.lastPlayedAt - a.lastPlayedAt).slice(0, 8);
+  }, [listeningHistory, trackMap, tracks]);
+  const listeningArtists = useMemo(() => listeningArtistSeeds.slice(0, 4).map(({ name }) => name), [listeningArtistSeeds]);
+  const recommendationArtistSeeds = useMemo(() => listeningArtistSeeds.slice(0, 5), [listeningArtistSeeds]);
   const nowPlayingTrack = current;
   const nowPlayingIsActive = current !== null && player.isPlaying;
   const footerTrack = current ?? recentTracks[0] ?? null;
@@ -2806,7 +2967,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     };
   }, [footerTrack?.id]);
   function handleLyricsImported(trackId: number, result: LyricsData) {
-    if (result.savedToFile) setMessage("Lyrics saved to the audio file.");
+    if (result.savedToFile) showToast("Lyrics saved to the audio file.");
     if (footerTrack?.id === trackId) {
       lyricsRequestVersion.current += 1;
       setLyricsText(result.text);
@@ -3464,7 +3625,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     }
     try {
       await navigator.clipboard.writeText(text + "\n\n" + michoplayWebsiteUrl);
-      setMessage("MichoPlay website copied to the clipboard.");
+      showToast("MichoPlay website copied to the clipboard.");
     } catch {
       setMessage(
         "Copy this message to share MichoPlay: " +
@@ -3529,7 +3690,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       ),
     );
     setMenu(null);
-    setMessage(`Added to ${playlist.name}.`);
+    showToast(`Added to ${playlist.name}.`);
   }
   function openDetail(
     section: Section,
@@ -3630,7 +3791,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       }
     />
   );
-  const globalSearchContent = search.trim() ? (
+  const globalSearchContent = !searchOpen || isAndroid ? null : search.trim() ? (
     <>
       {!isAndroid &&
         isTauri() &&
@@ -3742,6 +3903,25 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             ) : null}
           </section>
         )}
+      {search.trim().length >= 2 && (
+        <section className="global-search-group global-discovery-search-group">
+          <h2>Discover</h2>
+          {discoverySearching ? Array.from({ length: 3 }, (_, index) => (
+            <div className="global-search-discovery-skeleton" key={index}>
+              <span /><i /><i />
+            </div>
+          )) : discoverySearchError ? <p className="global-search-status">{discoverySearchError}</p>
+            : discoveryTracks.length ? discoveryTracks.slice(0, 5).map((track) => (
+              <div className="global-youtube-result-row" key={track.id || `${track.name}-${track.artist}`}>
+                <button className="global-search-result global-youtube-result" role="option" aria-label={`Open ${track.name} radio`} onClick={() => openDiscoveryTrack(track)}>
+                  {track.artwork ? <img className="cover global-search-cover" src={track.artwork} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="cover global-search-cover global-youtube-placeholder"><Compass size={18} /></span>}
+                  <span className="search-result-copy"><strong>{track.name}</strong><small>{track.artist}</small></span>
+                </button>
+                <button className="global-youtube-download" aria-label={`Download ${track.name}`} title="Find and download from YouTube" onClick={() => void requestDiscoveryDownload(track)}><Download size={16} /></button>
+              </div>
+            )) : <p className="global-search-status">No catalogue matches.</p>}
+        </section>
+      )}
       {searchResults.length ? (
         ["Song", "Artist", "Album", "Folder", "Playlist"].map((type) => {
           const group = searchResults.filter((result) => result.type === type);
@@ -3948,6 +4128,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 </button>
               )}
               {label === "Favorites" && (
+                <button className={`nav-item ${page.section === "Discover" ? "active" : ""}`}
+                  aria-label="Discover" title="Discover" aria-current={page.section === "Discover" ? "page" : undefined}
+                  onClick={openDiscoverPage}><Compass size={18} /><span>Discover</span></button>
+              )}
+              {label === "Favorites" && (
                 <button
                   className={`nav-item ${page.section === "Spotify" ? "active" : ""}`}
                   aria-label="Spotify"
@@ -4080,7 +4265,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         {isAndroid &&
           !mobilePlayerOpen &&
           page.section !== "Settings" &&
-          !(page.section === "Spotify" && mobileTab === "home") &&
+          !(["Spotify", "Discover"].includes(page.section) && mobileTab === "home") &&
           !(listPage && (mobileTab === "home" || mobileTab === "youtube")) && (
             <header className="mobile-header">
               <div className="mobile-header-title">
@@ -4226,16 +4411,22 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             <button
               className="icon-button"
               aria-label="Go back"
-              disabled={history.index === 0}
-              onClick={() => travel(-1)}
+              disabled={history.index === 0 && !(page.section === "Discover" && discoverNavigation.canGoBack)}
+              onClick={() => {
+                if (page.section === "Discover" && discoverBackRef.current?.()) return;
+                travel(-1);
+              }}
             >
               <ChevronLeft size={24} />
             </button>
             <button
               className="icon-button"
               aria-label="Go forward"
-              disabled={history.index === history.entries.length - 1}
-              onClick={() => travel(1)}
+              disabled={history.index === history.entries.length - 1 && !(page.section === "Discover" && discoverNavigation.canGoForward)}
+              onClick={() => {
+                if (page.section === "Discover" && discoverForwardRef.current?.()) return;
+                travel(1);
+              }}
             >
               <ChevronRight size={24} />
             </button>
@@ -4246,6 +4437,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             content={globalSearchContent}
             onChange={setSearch}
             onOpenChange={setSearchOpen}
+            onBrowse={openDiscoverBrowse}
           />
           <button
             className={`topbar-downloads ${showPanel && panelView === "downloads" ? "active" : ""}`}
@@ -4421,6 +4613,15 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     youtubeHasMore={globalYoutubeHasMore}
                     youtubeLoadingMore={globalYoutubeLoadingMore}
                     youtubeError={globalYoutubeError}
+                    discoveryTracks={discoveryTracks}
+                    discoveryLoading={discoverySearching}
+                    discoveryError={discoverySearchError}
+                    onDiscover={openDiscoverSearch}
+                    onBrowseArtists={openDiscoverBrowse}
+                    onDiscoveryOpen={openDiscoveryTrack}
+                    libraryTracks={tracks}
+                    onPlayLibraryTrack={(track) => playCollection(track, tracks, sourceId("discover"))}
+                    onDiscoveryDownload={(track) => void requestDiscoveryDownload(track)}
                     onYoutubeDownload={(result, query, source) =>
                       requestYoutubeDownload(result, query, source)
                     }
@@ -4438,6 +4639,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     }}
                     currentTrackId={playbackSource === sourceId("search") ? player.currentTrackId : null}
                     isPlaying={playbackSource === sourceId("search") && player.isPlaying}
+                    listeningArtists={listeningArtists}
+                    artistSeeds={recommendationArtistSeeds}
                   />
                 ) : isAndroid && mobileTab === "library" ? (
                   <MobileLibraryScreen
@@ -4458,7 +4661,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                       openDetail("Playlists", "playlist", item);
                     }}
                   />
-                ) : page.section === "Spotify" ? null : page.section === "Settings" ? (
+                ) : page.section === "Spotify" || page.section === "Discover" ? null : page.section === "Settings" ? (
                   <SettingsPage
                     roots={roots}
                     player={player}
@@ -5119,6 +5322,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                         currentTrackId={player.currentTrackId}
                         openYoutube={openYoutubePage}
                         openSpotify={openSpotifyPage}
+                        openDiscover={openDiscoverSearch}
                         openFavorites={() => navigate({ section: "Favorites" })}
                         chooseLibrarySource={chooseLibrarySource}
                         openFolder={(item) =>
@@ -5247,8 +5451,30 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     )}
                   </>
                 )}
+                <div className="discover-page-host" hidden={page.section !== "Discover" || (isAndroid && mobileTab !== "home")}>
+                  {visitedCatalogue.discover && <Suspense fallback={<div className="discover-notice" role="status">Loading Discover…</div>}><DiscoverScreen
+                    active={page.section === "Discover" && (!isAndroid || mobileTab === "home")}
+                    initialQuery={discoveryInitialQuery}
+                    initialTrack={discoveryInitialTrack}
+                    initialLocalTrack={discoveryInitialLocalTrack}
+                    listeningArtists={listeningArtists}
+                    artistSeeds={recommendationArtistSeeds}
+                    seedArtistOverride={discoverySeedOverride}
+                    browseRequest={discoveryBrowseRequest}
+                    searchRequest={discoverySearchRequest}
+                    backRef={discoverBackRef}
+                    forwardRef={discoverForwardRef}
+                    onNavigationChange={setDiscoverNavigation}
+                    onPlayLibraryTrack={(track) => playCollection(track, tracks, sourceId("discover"))}
+                    onBack={() => { if (history.index > 0) travel(-1); else navigate({ section: "Home" }); }}
+                    libraryTracks={tracks}
+                    downloads={youtubeDownloads}
+                    onQueue={(candidate) => queueYoutubeDownload(candidate, undefined, undefined, true)}
+                    onDownloadControl={(id, action) => { void controlYoutubeDownload(id, action); }}
+                  /></Suspense>}
+                </div>
                 <div className="spotify-page-host" hidden={page.section !== "Spotify" || (isAndroid && mobileTab !== "home")}>
-                  <SpotifyImportScreen
+                  {visitedCatalogue.spotify && <Suspense fallback={<div className="discover-notice" role="status">Loading Spotify…</div>}><SpotifyImportScreen
                     mobile={isAndroid}
                     onBack={() => {
                       if (history.index > 0) travel(-1);
@@ -5263,7 +5489,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     onDownloadControl={(id, action) => {
                       void controlYoutubeDownload(id, action);
                     }}
-                  />
+                  /></Suspense>}
                 </div>
               </>
             </div>
@@ -7264,22 +7490,16 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 <AudioLines size={15} />
                 Go to artist
               </button>
-              <button
-                role="menuitem"
-                onClick={() =>
-                  navigate({
-                    section: "Albums",
-                    detail: {
-                      kind: "album",
-                      key: albumKey(menu.track),
-                      title: menu.track.album,
-                    },
-                  })
-                }
-              >
-                <Disc3 size={15} />
-                Go to album
+              <button role="menuitem" onClick={() => void openLocalTrackRadio(menu.track)}>
+                <Radio size={15} />
+                Song radio
               </button>
+              {menu.track.artist.trim() && !/^(unknown(?: artist)?|n\/a|none|null|-)$/i.test(menu.track.artist.trim()) && (
+                <button role="menuitem" onClick={() => openLocalArtistsLike(menu.track)}>
+                  <AudioLines size={15} />
+                  Artists like this
+                </button>
+              )}
             </div>
           </>,
           isAndroid ? (appFrameRef.current ?? document.body) : document.body,
@@ -7734,7 +7954,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     ),
                   );
                   setAddSongsPlaylistId(null);
-                  setMessage(
+                  showToast(
                     `Added ${ids.length} ${ids.length === 1 ? "song" : "songs"} to playlist.`,
                   );
                 }}
