@@ -4165,6 +4165,25 @@ async fn native_background_app(bridge: State<'_, MediaBridge>) -> Result<(), Str
 }
 
 #[tauri::command]
+async fn screen_awake_set(enabled: bool, bridge: State<'_, MediaBridge>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _: serde_json::Value = call_android_media(
+            android_media_plugin(&bridge)?,
+            "setScreenAwake",
+            serde_json::json!({ "enabled": enabled }),
+        )
+        .await?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (enabled, bridge);
+        Ok(())
+    }
+}
+
+#[tauri::command]
 async fn native_haptic(style: String, bridge: State<'_, MediaBridge>) -> Result<(), String> {
     if !matches!(style.as_str(), "click" | "tick" | "confirm" | "dismiss") {
         return Err("Unsupported haptic feedback style.".to_owned());
@@ -6816,6 +6835,7 @@ pub fn run() {
             spotify_public_metadata,
             spotify_playlist_songs_page,
             native_player_sheet,
+            screen_awake_set,
             native_haptic,
             native_background_app,
             youtube_downloads_state,

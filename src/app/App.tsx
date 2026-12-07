@@ -1781,6 +1781,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       JSON.stringify(keepScreenAwake),
     );
   }, [keepScreenAwake]);
+  const screenShouldStayAwake =
+    (fullMode && (keepScreenAwake || fullModeLyrics)) ||
+    (!isAndroid && lyricsOpen) ||
+    (isAndroid &&
+      ((mobilePlayerOpen && mobilePlayerLyricsOpen) || mobileLyricsExpanded));
   useEffect(() => {
     let active = true;
     type WakeLockSentinelLike = {
@@ -1792,8 +1797,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     };
     const requestWakeLock = async () => {
       if (
-        !fullMode ||
-        !keepScreenAwake ||
+        !screenShouldStayAwake ||
         document.visibilityState !== "visible" ||
         wakeLockRef.current
       )
@@ -1815,11 +1819,23 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       }
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") void requestWakeLock();
+      const visible = document.visibilityState === "visible";
+      if (isAndroid)
+        void api.screenAwake(screenShouldStayAwake && visible).catch(() => {});
+      if (visible) void requestWakeLock();
+      else {
+        const lock = wakeLockRef.current;
+        wakeLockRef.current = null;
+        if (lock) void lock.release();
+      }
     };
     const onFullscreenChange = () => {
       if (!document.fullscreenElement && fullMode) setFullMode(false);
     };
+    if (isAndroid)
+      void api.screenAwake(
+        screenShouldStayAwake && document.visibilityState === "visible",
+      ).catch(() => {});
     void requestWakeLock();
     document.addEventListener("visibilitychange", onVisibilityChange);
     document.addEventListener("fullscreenchange", onFullscreenChange);
@@ -1830,8 +1846,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       const lock = wakeLockRef.current;
       wakeLockRef.current = null;
       if (lock) void lock.release();
+      if (isAndroid) void api.screenAwake(false).catch(() => {});
     };
-  }, [fullMode, keepScreenAwake]);
+  }, [fullMode, isAndroid, screenShouldStayAwake]);
   useEffect(() => {
     saveStoredData("compact", JSON.stringify(compact));
   }, [compact]);

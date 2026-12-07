@@ -16,6 +16,7 @@ import android.media.MediaScannerConnection
 import android.media.MediaMetadataRetriever
 import android.os.Environment
 import android.util.Log
+import android.view.WindowManager
 import app.tauri.annotation.Command
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.InvokeArg
@@ -86,6 +87,9 @@ class NativePlayerSheetArgs {
 
 @InvokeArg
 class HapticArgs { var style: String = "click" }
+
+@InvokeArg
+class ScreenAwakeArgs { var enabled: Boolean = false }
 
 @InvokeArg
 class LyricsSearchArgs { var url: String = "" }
@@ -742,6 +746,20 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun backgroundApp(invoke: Invoke) {
     activity.runOnUiThread { activity.moveTaskToBack(true); invoke.resolve() }
+  }
+
+  @Command
+  fun setScreenAwake(invoke: Invoke) {
+    val enabled = invoke.parseArgs(ScreenAwakeArgs::class.java).enabled
+    activity.runOnUiThread {
+      try {
+        if (enabled) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Could not keep the display awake.")
+      }
+    }
   }
 
   private fun requestNotificationPermission() {

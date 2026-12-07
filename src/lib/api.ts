@@ -43,6 +43,7 @@ export const api = {
   spotifyPublicMetadata: (url: string) => invoke<SpotifyPublicMetadata>("spotify_public_metadata", { url }),
   spotifyPlaylistSongsPage: (url: string, offset: number) => invoke<SpotifySongsPage>("spotify_playlist_songs_page", { url, offset }),
   nativePlayerSheet: (kind: "volume" | "equalizer", volume: number, equalizerBands: number[], equalizerEnabled: boolean) => invoke<void>("native_player_sheet", { kind, volume: Math.round(volume * 100), equalizerBands: equalizerBands.map(Math.round), equalizerEnabled }),
+  screenAwake: (enabled: boolean) => invoke<void>("screen_awake_set", { enabled }),
   backgroundApp: () => invoke<void>("native_background_app"),
   haptic: (style: "click" | "tick" | "confirm" | "dismiss" = "click") => invoke<void>("native_haptic", { style }),
   pickMusicFolder: () => invoke<{ path: string; count: number; name: string }>("library_pick_music_folder"),
