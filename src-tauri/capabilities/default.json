@@ -10,6 +10,7 @@
     "dialog:allow-open",
     "michoplay-media:default",
     "michoplay-media:register-listener",
+    "deep-link:default",
     {
       "identifier": "opener:allow-open-url",
       "allow": [
@@ -26,7 +27,19 @@
           "url": "https://mainza.dev"
         },
         {
-          "url": "https://michoplay.mainza.dev/"
+          "url": "https://michoplay.mainza.dev/*"
+        },
+        {
+          "url": "https://michoplay-api.mainza.dev/*"
+        },
+        {
+          "url": "https://accounts.google.com/*"
+        },
+        {
+          "url": "http://127.0.0.1:8000/*"
+        },
+        {
+          "url": "http://localhost:8000/*"
         }
       ]
     },

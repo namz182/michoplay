@@ -6499,6 +6499,7 @@ pub fn run() {
         .manage(YoutubeDownloadState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_http::init())
         .manage(MediaBridge(Mutex::new(None)))
         .plugin(
@@ -6522,6 +6523,14 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            // Linux does not register configured deep-link schemes during development.
+            // Registering here lets the OS deliver Google OAuth callbacks in `tauri dev`.
+            #[cfg(target_os = "linux")]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                app.deep_link().register_all()?;
+            }
+
             // Desktop keeps the user-visible config at ~/.michoplay. Android and iOS
             // must use their app-local data directories because their home path may
             // resolve to shared storage that the app cannot write under scoped storage.

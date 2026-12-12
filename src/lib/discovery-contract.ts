@@ -4,6 +4,8 @@ export type DiscoveryTrack = {
   artist: string;
   album: string;
   artwork: string;
+  url?: string;
+  spotify_url?: string;
   duration_ms: number;
   explicit: boolean | null;
 };
@@ -46,9 +48,18 @@ export function parseDiscoveryResults(value: unknown): DiscoveryResults {
     const key = id || `${name}\0${artist}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const spotifyCandidate = typeof row.spotify_url === "string" ? row.spotify_url : typeof row.url === "string" ? row.url : "";
+    let spotifyUrl = "";
+    try {
+      const parsed = new URL(spotifyCandidate);
+      if (parsed.protocol === "https:" && parsed.hostname === "open.spotify.com" && /^\/track\/[A-Za-z0-9]{22}/.test(parsed.pathname)) spotifyUrl = parsed.href;
+    } catch { /* absent or invalid external track link */ }
+    if (!spotifyUrl && id) spotifyUrl = `https://open.spotify.com/track/${id}`;
     tracks.push({ id, name, artist,
       album: typeof row.album === "string" ? row.album : "",
       artwork: safeArtwork(row.artwork),
+      url: spotifyUrl,
+      spotify_url: spotifyUrl,
       duration_ms: typeof row.duration_ms === "number" && Number.isFinite(row.duration_ms) && row.duration_ms > 0 ? row.duration_ms : 0,
       explicit: typeof row.explicit === "boolean" ? row.explicit : null,
     });

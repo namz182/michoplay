@@ -57,9 +57,10 @@
 .discover-actions { position: relative; }
 .discover-more { width: 36px; }
 .discover-more:disabled { opacity: .3; }
-.discover-action-menu { position: absolute; z-index: 8; right: 0; top: 38px; width: 190px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 24px #0005; padding: 5px; }
+.discover-action-menu { position: absolute; z-index: 8; right: 0; top: 38px; width: 190px; max-height: min(60vh, 480px); overflow-y: auto; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 24px #0005; padding: 5px; }
 .discover-action-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 10px; border: 0; border-radius: 6px; background: transparent; text-align: left; cursor: pointer; font-size: 12px; }
 .discover-action-menu button:hover { background: var(--surface); }
+.discover-action-menu button:disabled { color: var(--text-muted); cursor: not-allowed; }
 .discover-row-message { grid-column: 2 / -1; margin: 0; color: var(--blush); font-size: 12px; line-height: 1.6; }
 .discover-loading { min-height: 180px; color: var(--muted); font-size: 14px; }
 .discover-skeleton-list { display: grid; }

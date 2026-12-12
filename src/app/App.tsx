@@ -24,6 +24,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { addPluginListener, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrent as getCurrentDeepLinks, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   AudioLines,
@@ -38,6 +39,7 @@ import {
   Plus,
   Search,
   Shuffle,
+  LoaderCircle,
   Mic2,
   SkipBack,
   SkipForward,
@@ -71,8 +73,12 @@ import {
   Github,
   Globe2,
   Bug,
+  Share2,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { isKnownArtist, shareLinks, sharedLinkFromUrl, type SharedLinkReference } from "../lib/share-links";
+import { backend, backendRequest, BackendError, apiToken, type BackendSettings, type BackendUser, type ListeningEvent } from "../lib/backend";
+import { authCallbackFromUrl, beginGoogleSignIn, clearBackendSession, deviceNameAndPlatform, exchangeGoogleCode, saveBackendUser, savedBackendUser, takePkceVerifier } from "../lib/auth";
 import { saveStoredData, stored } from "../lib/storage";
 import type {
   PlayerSnapshot,
@@ -91,7 +97,7 @@ import { ReplayScreen } from "../features/replay/ReplayScreen";
 import { HomeScreen } from "../screens/home";
 import { MobileDownloadsScreen } from "../screens/downloads";
 import { MobileLibraryScreen } from "../screens/library";
-import { TrackRows } from "../screens/library/TrackRows";
+import { TrackRows, type CloudSongRow } from "../screens/library/TrackRows";
 import { MobileSearchScreen } from "../screens/search";
 import { SearchResultButton as GlobalSearchResultButton } from "../screens/search/GlobalSearchResultButton";
 import { Empty } from "../components/EmptyState";
@@ -103,7 +109,7 @@ import { LyricsBadge } from "../components/LyricsBadge";
 import { LyricsView } from "../screens/lyrics/LyricsView";
 import { discovery as discoveryApi } from "../lib/discovery";
 import type { DiscoveryTrack } from "../lib/discovery-contract";
-import { matchYoutubeSong, songQuery } from "../lib/catalogue-downloads";
+import { matchYoutubeSong, normalizeText, songQuery } from "../lib/catalogue-downloads";
 import { PlaylistSelection } from "../components/downloads/PlaylistSelection";
 import { DownloadCard } from "../components/downloads/DownloadCard";
 import { DownloadProgressList } from "../components/downloads/DownloadProgressList";
@@ -122,6 +128,8 @@ import {
 } from "./components/SleepTimerControl";
 import { VolumeControl } from "./components/VolumeControl";
 import { MobileNav } from "./components/MobileNav";
+import { ProfileMenu } from "./components/ProfileMenu";
+import { SharedLinkPreview, type SharedPreviewState, type SharedSongItem } from "./components/SharedLinkPreview";
 import { TransportControls } from "./components/TransportControls";
 import { useYoutubeSearch } from "./useYoutubeSearch";
 import type {
@@ -169,6 +177,32 @@ import {
 
 const DiscoverScreen = lazy(() => import("../screens/discover/DiscoverScreen").then((module) => ({ default: module.DiscoverScreen })));
 const SpotifyImportScreen = lazy(() => import("../screens/spotify/SpotifyImportScreen").then((module) => ({ default: module.SpotifyImportScreen })));
+
+function googleSignInErrorMessage(code: string | null): string {
+  switch (code) {
+    case "access_denied": return "Google sign-in was cancelled. You can try again whenever you’re ready.";
+    case "oauth_state_expired": return "This sign-in expired before MichoPlay could verify it. Start a fresh sign-in and complete it in the same browser session.";
+    case "google_not_configured": return "Google sign-in isn’t configured on the MichoPlay server yet. Please contact support.";
+    case "google_verification_failed": return "Google couldn’t verify the response. Try again; if it keeps happening, ask support to check the server’s Google OAuth settings.";
+    case "google_account_not_verified": return "This Google account doesn’t have a verified email address. Choose a verified account and try again.";
+    case "google_response_missing_code": return "Google didn’t return a sign-in code. Start sign-in again.";
+    case "email_conflict": return "An account with this email already exists. Contact support to link this Google account.";
+    default: return "Google sign-in couldn’t be completed. Check the browser and try again.";
+  }
+}
+
+function googleSignInExchangeError(error: unknown): string {
+  if (error instanceof BackendError) {
+    if (error.status === 0) return error.message;
+    if (error.status === 401 && /invalid|expired/i.test(error.message)) {
+      return "The sign-in code expired before MichoPlay could connect. Start sign-in again and finish it promptly.";
+    }
+    if (error.status === 409) return "An account with this email already exists. Contact support to link this Google account.";
+    if (error.status === 503) return "Google sign-in isn’t configured on the MichoPlay server yet. Please contact support.";
+    return error.message;
+  }
+  return error instanceof Error ? error.message : "MichoPlay couldn’t finish connecting your account. Try again.";
+}
 
 export default function App({ initialTracks, cachedTracksRequest }: {
   initialTracks: Track[];
@@ -278,6 +312,24 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const [listeningHistory, setListeningHistory] = useState<ListeningRecord[]>(
     () => stored("listening-history", []),
   );
+  const [privateSessionActive, setPrivateSessionActive] = useState(false);
+  const [backendUser, setBackendUser] = useState<BackendUser | null>(savedBackendUser);
+  const [backendSettings, setBackendSettings] = useState<BackendSettings | null>(() => stored("backend-settings", null));
+  const [backendLastSyncedAt, setBackendLastSyncedAt] = useState<string | null>(() => {
+    const user = savedBackendUser();
+    return user ? stored<string | null>(`backend-last-synced-${user.id}`, null) : null;
+  });
+  const [backendSyncBusy, setBackendSyncBusy] = useState(false);
+  const [cloudFavoriteIds, setCloudFavoriteIds] = useState<Record<string, string>>(() => stored("cloud-favorite-ids", {}));
+  const [cloudPlaylistSync, setCloudPlaylistSync] = useState<Record<string, { revision: number; entries: Record<string, string> }>>(() => stored("cloud-playlist-sync", {}));
+  const [cloudFavorites, setCloudFavorites] = useState<CloudSongRow[]>(() => stored("cloud-favorites", []));
+  const [cloudPlaylists, setCloudPlaylists] = useState<Awaited<ReturnType<typeof backend.playlists>>>(() => stored("cloud-playlists", []));
+  const cloudPlaylistSyncRef = useRef(cloudPlaylistSync);
+  const [backendAuthBusy, setBackendAuthBusy] = useState(false);
+  const [backendAuthError, setBackendAuthError] = useState("");
+  const [sharedPreview, setSharedPreview] = useState<SharedPreviewState | null>(null);
+  const [sharedDownloadBusy, setSharedDownloadBusy] = useState(false);
+  const sharedPreviewRequest = useRef(0);
   const [seekPreviewMs, setSeekPreviewMs] = useState<number | null>(null);
   const seekCommitTimer = useRef<number | null>(null);
   const seekCommitVersion = useRef(0);
@@ -320,6 +372,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const [playlistSearchOpen, setPlaylistSearchOpen] = useState(launchView.playlistSearchOpen);
   const [message, setMessageState] = useState("");
   const messageTimeout = useRef<number | null>(null);
+  const oauthCodesHandled = useRef(new Set<string>());
+  const listeningFlushInFlight = useRef(false);
+  const backendSyncInFlight = useRef(false);
   const setMessage = useCallback((next: string) => {
     if (messageTimeout.current !== null) {
       window.clearTimeout(messageTimeout.current);
@@ -328,11 +383,14 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     setMessageState(next);
   }, []);
   const showToast = useCallback((next: string) => {
-    setMessage(next);
-    if (!next) return;
+    const safeMessage = /SQLSTATE|PDOException|Illuminate\\|Symfony\\Component\\HttpKernel|Connection:\s*(mysql|pgsql|sqlite)|\bSQL:\s*(insert|select|update|delete)\b|#[0-9]+\s+\/.*\/vendor\//i.test(next)
+      ? "MichoPlay couldn’t complete that request. Please try again."
+      : next;
+    setMessage(safeMessage);
+    if (!safeMessage) return;
     messageTimeout.current = window.setTimeout(() => {
       messageTimeout.current = null;
-      setMessageState((current) => (current === next ? "" : current));
+      setMessageState((current) => (current === safeMessage ? "" : current));
     }, 4500);
   }, [setMessage]);
   const [scanning, setScanning] = useState(false);
@@ -401,6 +459,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const [playlistSearch, setPlaylistSearch] = useState("");
   const [appMenu, setAppMenu] = useState(false);
   const [playlistActionsOpen, setPlaylistActionsOpen] = useState(false);
+  const [playlistDownloadBusy, setPlaylistDownloadBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{
     target?: Track;
     playlist?: Playlist;
@@ -514,6 +573,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const downloadNavRef = useRef<HTMLButtonElement>(null);
   const downloadFeedbackVersion = useRef(0);
   const lastStartedTrack = useRef<number | null>(null);
+  const listeningSessionRef = useRef<{ trackId: number; title: string; artist: string; startedAt: number; durationMs: number; heardMs: number; lastPositionMs: number; source: string | null } | null>(null);
   const playbackRestoreStarted = useRef(false);
   const playbackRestoreComplete = useRef(false);
   const lastPlaybackSaveAt = useRef(0);
@@ -793,6 +853,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     setPlaylistActionsOpen(false);
   }
   function navigate(next: Page, nextTab: typeof mobileTab = "home") {
+    if (sharedPreview) closeSharedPreview();
     if (JSON.stringify(page) === JSON.stringify(next) && mobileTab === nextTab) return;
     saveNavigationView();
     for (const index of navigationViews.current.keys()) {
@@ -963,6 +1024,13 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       setTracks(scanned);
       setPlayer(await api.state());
       setYoutubeFolderScanned(true);
+      if (backendUser && backendSettings?.cloud_sync_enabled) {
+        try {
+          await syncBackendLibrary(backendUser, backendSettings, scanned);
+        } catch {
+          showToast("The download is on your device, but cloud playlists could not refresh. Sync your library to update them.");
+        }
+      }
       const newIds = scanned
         .filter(
           (track) =>
@@ -980,7 +1048,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     } finally {
       setScanning(false);
     }
-  }, [youtubeDirectory, roots, tracks]);
+  }, [youtubeDirectory, roots, tracks, backendUser, backendSettings]);
   const syncYoutubeLibrary = useCallback(() => {
     if (!youtubeLibrarySyncInFlight.current) {
       youtubeLibrarySyncInFlight.current = performYoutubeLibrarySync().finally(
@@ -1692,6 +1760,73 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     saveStoredData("listening-history", JSON.stringify(listeningHistory));
   }, [listeningHistory]);
   useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    const handleUrl = (url: string) => {
+      const code = authCallbackFromUrl(url);
+      if (code) void completeBackendSignIn(code);
+      else {
+        const share = sharedLinkFromUrl(url);
+        if (share) {
+          openSharedLink(share);
+          return;
+        }
+        try {
+          const parsed = new URL(url);
+          const error = parsed.searchParams.get("error");
+          if (parsed.protocol === "michoplay:" && error) {
+            const message = googleSignInErrorMessage(error);
+            setBackendAuthError(message);
+            setBackendAuthBusy(false);
+            showToast(message);
+          }
+        } catch { /* Ignore unrelated deep links. */ }
+      }
+    };
+    if (isTauri()) {
+      void onOpenUrl((urls) => urls.forEach(handleUrl)).then((stop) => {
+        if (active) unlisten = stop;
+        else stop();
+      }).catch(() => {});
+      void getCurrentDeepLinks().then((urls) => urls?.forEach(handleUrl)).catch(() => {});
+    }
+    if (apiToken()) {
+      setBackendAuthBusy(true);
+      void backend.user().then(async (user) => {
+        if (!active) return;
+        setBackendUser(user);
+        setBackendLastSyncedAt(stored(`backend-last-synced-${user.id}`, null));
+        saveBackendUser(user);
+        const [settings] = await Promise.all([
+          backend.settings(),
+          backend.registerDevice(deviceNameAndPlatform()),
+        ]);
+        if (!active) return;
+        setBackendSettings(settings);
+        saveStoredData("backend-settings", JSON.stringify(settings));
+        await syncBackendLibrary(user, settings);
+        void flushListeningEvents();
+      }).catch((error) => {
+        if (!active) return;
+        if (error instanceof BackendError && error.status === 401) {
+          clearBackendSession();
+          setBackendUser(null);
+          setBackendSettings(null);
+          setCloudFavoriteIds({});
+          saveStoredData("cloud-favorite-ids", "{}");
+          cloudPlaylistSyncRef.current = {};
+          setCloudPlaylistSync({});
+          saveStoredData("cloud-playlist-sync", "{}");
+          saveStoredData("backend-settings", "null");
+          showToast("Your MichoPlay session expired. Sign in again.");
+        }
+      }).finally(() => {
+        if (active) setBackendAuthBusy(false);
+      });
+    }
+    return () => { active = false; unlisten?.(); };
+  }, []);
+  useEffect(() => {
     saveStoredData("recent-searches", JSON.stringify(recentSearches));
   }, [recentSearches]);
   useEffect(() => {
@@ -1713,6 +1848,33 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [searchOpen]);
+  useEffect(() => {
+    const track = tracks.find((item) => item.id === player.currentTrackId);
+    const current = listeningSessionRef.current;
+    const sameSession = current && track && current.trackId === track.id && current.source === playbackSource;
+    if (current && (!sameSession || !player.isPlaying || privateSessionActive)) {
+      recordListeningSession(current);
+      listeningSessionRef.current = null;
+    }
+    if (!track || !player.isPlaying || privateSessionActive) return;
+    const session = listeningSessionRef.current;
+    if (!session || session.trackId !== track.id || session.source !== playbackSource) {
+      listeningSessionRef.current = {
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        startedAt: Date.now(),
+        durationMs: player.durationMs || track.durationMs,
+        heardMs: 0,
+        lastPositionMs: player.positionMs,
+        source: playbackSource,
+      };
+      return;
+    }
+    const advanced = player.positionMs - session.lastPositionMs;
+    if (advanced > 0 && advanced <= 3500) session.heardMs += advanced;
+    session.lastPositionMs = player.positionMs;
+  }, [player.currentTrackId, player.positionMs, player.isPlaying, player.durationMs, playbackSource, tracks, privateSessionActive]);
   useEffect(() => {
     const trackId = player.currentTrackId;
     if (trackId === null) {
@@ -2442,6 +2604,108 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     }
   }
 
+  function sharedTrackIsOnDevice(song: SharedSongItem): Track | undefined {
+    const title = normalizeText(song.title);
+    const artist = normalizeText(song.artist);
+    const artistIsUnknown = !artist || ["unknown", "unknown artist", "n a", "null", "undefined"].includes(artist);
+    return tracks.find((track) => normalizeText(track.title) === title && (artistIsUnknown || normalizeText(track.artist) === artist));
+  }
+
+  async function findSharedDownload(song: SharedSongItem): Promise<YoutubeSearchResult | null> {
+    const normalizedArtist = normalizeText(song.artist);
+    const artistIsUnknown = !normalizedArtist || ["unknown", "unknown artist", "n a", "null", "undefined"].includes(normalizedArtist);
+    const querySong = { title: song.title, artist: artistIsUnknown ? "" : song.artist, durationSeconds: null };
+    const results = await api.youtubeSearch(songQuery(querySong), 10, 0, false, false);
+    const match = matchYoutubeSong(querySong, results);
+    return match ? { ...match, title: song.title, artist: song.artist } : null;
+  }
+
+  async function downloadSharedSong(song: SharedSongItem) {
+    if (sharedDownloadBusy || sharedTrackIsOnDevice(song)) return;
+    setSharedDownloadBusy(true);
+    try {
+      const result = await findSharedDownload(song);
+      if (!result) {
+        showToast(`Couldn’t find a confident download match for “${song.title}”.`);
+        return;
+      }
+      const queued = await queueYoutubeDownload(result, undefined, undefined, true);
+      if (queued) showToast(`Added “${song.title}” to Downloads.`);
+    } catch {
+      showToast("Couldn’t find a download source. Check your connection and try again.");
+    } finally {
+      setSharedDownloadBusy(false);
+    }
+  }
+
+  async function downloadSharedPlaylist(title: string, songs: SharedSongItem[]) {
+    if (sharedDownloadBusy) return;
+    const missing = songs.filter((song) => !sharedTrackIsOnDevice(song));
+    if (!missing.length) {
+      showToast("All songs in this playlist are already on your device.");
+      return;
+    }
+
+    setSharedDownloadBusy(true);
+    setMessage("");
+    const resolved: { result: YoutubeSearchResult }[] = [];
+    const unresolved: string[] = [];
+    const seenUrls = new Set(youtubeDownloads.filter((item) => !["failed", "cancelled"].includes(item.status)).map((item) => item.url));
+    try {
+      for (const [index, song] of missing.entries()) {
+        setMessage(`Finding ${index + 1} of ${missing.length} playlist downloads…`);
+        try {
+          const result = await findSharedDownload(song);
+          if (!result) {
+            unresolved.push(song.title);
+            continue;
+          }
+          if (seenUrls.has(result.url)) continue;
+          seenUrls.add(result.url);
+          resolved.push({ result });
+        } catch {
+          unresolved.push(song.title);
+        }
+      }
+
+      if (!resolved.length) {
+        showToast(unresolved.length ? "No confident download matches were found." : "These songs are already in Downloads.");
+        return;
+      }
+
+      const batch = createDownloadBatch(title, resolved.length);
+      let queued = 0;
+      for (const [index, item] of resolved.entries()) {
+        const result = await queueYoutubeDownload(item.result, undefined, batch(index), true);
+        if (result) queued += 1;
+      }
+      showToast(unresolved.length
+        ? `Queued ${queued} songs. ${unresolved.length} couldn’t be matched confidently.`
+        : `Queued ${queued} songs from ${title}.`);
+    } finally {
+      setSharedDownloadBusy(false);
+      if (messageTimeout.current === null) setMessage("");
+    }
+  }
+
+  async function downloadPlaylist(playlist: Playlist) {
+    if (playlistDownloadBusy || sharedDownloadBusy) return;
+    setPlaylistActionsOpen(false);
+    const cloudPlaylist = cloudPlaylists.find((item) => item.id === playlist.id);
+    const songs = (cloudPlaylist?.songs ?? []).filter((song) => isKnownArtist(song.artist));
+    if (!songs.length) {
+      showToast("This playlist has no cloud songs to download.");
+      return;
+    }
+
+    setPlaylistDownloadBusy(playlist.id);
+    try {
+      await downloadSharedPlaylist(playlist.name, songs);
+    } finally {
+      setPlaylistDownloadBusy(null);
+    }
+  }
+
   async function queueSelectedPlaylistSongs(songs: YoutubeSearchResult[]) {
     const playlist = playlistSelection;
     setPlaylistSelection(null);
@@ -2761,9 +3025,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       message: `“${playlist.name}” and its song list will be removed. Your music files will stay untouched.`,
       label: "Delete playlist",
       confirm: () => {
-        setPlaylists((prior) =>
-          prior.filter((item) => item.id !== playlist.id),
-        );
+        const remote = cloudPlaylistSync[playlist.id];
+        if (remote && backendUser && backendSettings?.cloud_sync_enabled && backendSettings.playlist_sync_enabled) {
+          void backend.deletePlaylist(playlist.id, remote.revision).then(() => saveCloudPlaylistSync(playlist.id, null)).catch((error) => showToast(error instanceof Error ? error.message : "Playlist deletion didn’t sync."));
+        }
+        setPlaylists((prior) => prior.filter((item) => item.id !== playlist.id));
         navigate({ section: "Playlists" });
         setConfirmation(null);
         setPlaylistActionsOpen(false);
@@ -2777,6 +3043,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       message: `“${track.title}” will be removed from “${playlist.name}”.`,
       label: "Remove song",
       confirm: () => {
+        void removeCloudPlaylistTrack(playlist, track);
         setPlaylists((prior) =>
           prior.map((item) =>
             item.id === playlist.id
@@ -2792,10 +3059,71 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       },
     });
   }
-  function toggleFavorite(id: number) {
-    setFavorites((prior) =>
-      prior.includes(id) ? prior.filter((item) => item !== id) : [...prior, id],
-    );
+  function confirmRemoveCloudPlaylistSong(playlist: Playlist, song: CloudSongRow) {
+    setConfirmationError(null);
+    setConfirmation({
+      title: "Remove song from playlist?",
+      message: `“${song.title}” will be removed from “${playlist.name}”.`,
+      label: "Remove song",
+      confirm: async () => {
+        if (!backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) {
+          showToast("Sign in and turn on playlist sync to remove this cloud song.");
+          return false;
+        }
+        const cloudPlaylist = cloudPlaylists.find((item) => item.id === playlist.id);
+        if (!cloudPlaylist) {
+          showToast("This cloud playlist is unavailable. Sync your library and try again.");
+          return false;
+        }
+        try {
+          await backend.removePlaylistSong(playlist.id, song.id, cloudPlaylist.revision);
+          const updated = cloudPlaylists.map((item) => item.id === playlist.id
+            ? { ...item, revision: item.revision + 1, songs: item.songs.filter((entry) => entry.id !== song.id) }
+            : item,
+          );
+          setCloudPlaylists(updated);
+          saveStoredData("cloud-playlists", JSON.stringify(updated));
+          const remote = cloudPlaylistSyncRef.current[playlist.id];
+          saveCloudPlaylistSync(playlist.id, { revision: cloudPlaylist.revision + 1, entries: remote?.entries ?? {} });
+          showToast(`Removed “${song.title}” from “${playlist.name}”.`);
+          return true;
+        } catch (error) {
+          console.warn("Cloud playlist song removal failed.", error);
+          showToast("Couldn’t remove this song from the playlist. Sync and try again.");
+          return false;
+        }
+      },
+    });
+  }
+  function storeDiscoveryMetadata(trackId: number, discovery: DiscoveryTrack) {
+    const metadata = { url: discovery.url, artwork: discovery.artwork, spotify_url: discovery.spotify_url };
+    const savedMetadata = stored<Record<string, typeof metadata>>("discovery-track-metadata", {});
+    savedMetadata[String(trackId)] = metadata;
+    saveStoredData("discovery-track-metadata", JSON.stringify(savedMetadata));
+    return metadata;
+  }
+  function toggleFavorite(id: number, discovery?: { url?: string; artwork?: string; spotify_url?: string }) {
+    const adding = !favorites.includes(id);
+    setFavorites((prior) => prior.includes(id) ? prior.filter((item) => item !== id) : [...prior, id]);
+    const track = tracks.find((item) => item.id === id);
+    if (!track || !backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
+    if (adding) {
+      if (!isKnownArtist(track.artist)) return;
+      void backend.addFavorite({ title: track.title, artist: track.artist || "Unknown artist", ...(discovery ? { source_url: discovery.url, image_url: discovery.artwork, spotify_url: discovery.spotify_url } : {}) }).then((favorite) => {
+        const next = { ...cloudFavoriteIds, [String(id)]: favorite.id };
+        setCloudFavoriteIds(next);
+        saveStoredData("cloud-favorite-ids", JSON.stringify(next));
+      }).catch((error) => showToast(error instanceof Error ? error.message : "Favorite didn’t sync."));
+    } else {
+      const remoteId = cloudFavoriteIds[String(id)];
+      if (!remoteId) return;
+      void backend.removeFavorite(remoteId).then(() => {
+        const next = { ...cloudFavoriteIds };
+        delete next[String(id)];
+        setCloudFavoriteIds(next);
+        saveStoredData("cloud-favorite-ids", JSON.stringify(next));
+      }).catch((error) => showToast(error instanceof Error ? error.message : "Favorite removal didn’t sync."));
+    }
   }
   function hideTrack(track: Track) {
     setHiddenTrackIds((prior) =>
@@ -3166,8 +3494,46 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     recentTracks,
     hiddenTrackSet,
   ]);
+  const cloudFavoriteOnlySongs = useMemo(() => cloudFavorites.filter((song) =>
+    isKnownArtist(song.artist) && !tracks.some((track) =>
+      normalizeText(track.title) === normalizeText(song.title) && normalizeText(track.artist) === normalizeText(song.artist),
+    ),
+  ), [cloudFavorites, tracks]);
+  const cloudOnlySongs = useMemo<CloudSongRow[]>(() => {
+    const findLocal = (song: Pick<CloudSongRow, "title" | "artist">) => tracks.some((track) =>
+      normalizeText(track.title) === normalizeText(song.title) && normalizeText(track.artist) === normalizeText(song.artist),
+    );
+    if (page.section === "Favorites") {
+      return cloudFavoriteOnlySongs;
+    }
+    if (page.detail?.kind === "playlist") {
+      const playlist = cloudPlaylists.find((item) => item.id === page.detail?.key);
+      return (playlist?.songs ?? []).filter((song) => isKnownArtist(song.artist) && !findLocal(song)).map((song) => ({
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        image_url: song.image_url,
+        spotify_url: song.spotify_url,
+        source_url: song.source_url,
+      }));
+    }
+    return [];
+  }, [page.section, page.detail, tracks, cloudPlaylists, cloudFavoriteOnlySongs]);
   const deferredInlineSearch = useDeferredValue(inlineSearch);
   const inlineSearchTerm = deferredInlineSearch.trim().toLocaleLowerCase();
+  const visibleCloudOnlySongs = useMemo(() => {
+    if (!inlineSearchTerm) return cloudOnlySongs;
+    const query = normalizeText(inlineSearchTerm);
+    return cloudOnlySongs.filter((song) => normalizeText(`${song.title} ${song.artist}`).includes(query));
+  }, [cloudOnlySongs, inlineSearchTerm]);
+  const collectionSongCount = collectionTracks.length + cloudOnlySongs.length;
+  const cloudPlaylistExtraCounts = useMemo(() => new Map(cloudPlaylists.map((playlist) => [
+    playlist.id,
+    playlist.songs.filter((song) => isKnownArtist(song.artist) && !tracks.some((track) =>
+      normalizeText(track.title) === normalizeText(song.title) && normalizeText(track.artist) === normalizeText(song.artist),
+    )).length,
+  ])), [cloudPlaylists, tracks]);
+  const playlistSongCount = (playlist: Playlist) => playlist.trackIds.length + (cloudPlaylistExtraCounts.get(playlist.id) ?? 0);
   const visibleTracks = useMemo(
     () =>
       collectionTracks.filter(
@@ -3214,13 +3580,41 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       sorted.sort((a, b) => b.durationMs - a.durationMs || compareTitle(a, b));
     return sorted;
   }, [visibleTracks, sortBy]);
-  const heading = selectedPlaylist?.name ?? page.detail?.title ?? page.section;
+  const cloudVirtualTracks = useMemo(() => visibleCloudOnlySongs.map((song, index): Track => ({
+    id: -(index + 1), path: "", title: song.title, artist: song.artist, album: song.album ?? "", genre: "",
+    releaseDate: "", addedAt: 0, durationMs: 0, folderPath: "", folderName: "", rootPath: "", folders: [], artworkKey: null, hasLyrics: false,
+  })), [visibleCloudOnlySongs]);
+  const cloudSongsByTrackId = useMemo(() => {
+    const cloudSongs = new Map<number, CloudSongRow>();
+    cloudVirtualTracks.forEach((track, index) => {
+      const song = visibleCloudOnlySongs[index];
+      if (song) cloudSongs.set(track.id, song);
+    });
+    return cloudSongs;
+  }, [cloudVirtualTracks, visibleCloudOnlySongs]);
+  const mergedVisibleTracks = useMemo(() => {
+    const titleOrder = (left: Track, right: Track) => left.title.localeCompare(right.title, undefined, { numeric: true, sensitivity: "base" });
+    return [...sortedVisibleTracks, ...cloudVirtualTracks].sort((left, right) => {
+      const titleComparison = titleOrder(left, right);
+      if (sortBy === "titleAsc") return titleComparison;
+      if (sortBy === "titleDesc") return -titleComparison;
+      if (sortBy === "durationAsc") return left.durationMs - right.durationMs || titleComparison;
+      if (sortBy === "durationDesc") return right.durationMs - left.durationMs || titleComparison;
+      return right.addedAt - left.addedAt || titleComparison;
+    });
+  }, [sortedVisibleTracks, cloudVirtualTracks, sortBy]);
+  const heading = sharedPreview?.status === "song"
+    ? sharedPreview.song.title
+    : sharedPreview?.status === "playlist"
+      ? sharedPreview.playlist.title
+      : selectedPlaylist?.name ?? page.detail?.title ?? page.section;
   const firstArt = useMemo(
     () => collectionTracks.find((track) => track.artworkKey)?.artworkKey,
     [collectionTracks],
   );
   const headingArt = useArtwork(firstArt);
   const listPage =
+    Boolean(sharedPreview) ||
     Boolean(page.detail) ||
     page.section === "Songs" ||
     page.section === "Favorites" ||
@@ -3294,7 +3688,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         result: {
           type: "Playlist",
           title: playlist.name,
-          subtitle: `Playlist · ${playlistTracks.length} ${playlistTracks.length === 1 ? "song" : "songs"}`,
+          subtitle: `Playlist · ${playlistSongCount(playlist)} ${playlistSongCount(playlist) === 1 ? "song" : "songs"}`,
           artworkKey:
             playlistTracks.find((track) => track.artworkKey)?.artworkKey ??
             null,
@@ -3322,6 +3716,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     albums,
     folders,
     playlists,
+    cloudPlaylistExtraCounts,
     trackMap,
     normalizedTrackSearch,
     hiddenTrackSet,
@@ -3617,6 +4012,435 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     setPlaylistSearch("");
     setAppMenu(false);
   }
+  function openSharedLink(reference: SharedLinkReference) {
+    const requestId = ++sharedPreviewRequest.current;
+    setSharedDownloadBusy(false);
+    setSharedPreview({ status: "loading" });
+    setLyricsOpen(false);
+    setSearchOpen(false);
+    setAppMenu(false);
+    restoreMobileTab("home");
+    requestAnimationFrame(() => contentScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" }));
+    const request = reference.type === "song"
+      ? backend.sharedSong(reference.token)
+      : backend.sharedPlaylist(reference.token);
+    void request.then((share) => {
+      if (requestId !== sharedPreviewRequest.current) return;
+      if (share.type === "song") setSharedPreview({ status: "song", song: share });
+      else setSharedPreview({ status: "playlist", playlist: share });
+    }).catch(() => {
+      if (requestId === sharedPreviewRequest.current) {
+        setSharedPreview({ status: "error", message: "This shared link may have expired, been removed, or is invalid." });
+      }
+    });
+  }
+  function closeSharedPreview() {
+    sharedPreviewRequest.current += 1;
+    setSharedPreview(null);
+    setSharedDownloadBusy(false);
+  }
+  function signInToBackend() {
+    setBackendAuthError("");
+    setBackendAuthBusy(true);
+    void beginGoogleSignIn().then(() => {
+      showToast("Finish signing in with Google in your browser.");
+    }).catch((error) => {
+      const friendlyMessage = googleSignInExchangeError(error);
+      setBackendAuthError(friendlyMessage);
+      showToast(friendlyMessage);
+    }).finally(() => setBackendAuthBusy(false));
+  }
+  async function openAccountDashboard() {
+    if (!backendUser) {
+      signInToBackend();
+      return;
+    }
+    try {
+      const { url } = await backend.dashboardAccessUrl();
+      await openUrl(url);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Couldn’t open your MichoPlay account.");
+    }
+  }
+  async function syncBackendNow() {
+    if (!backendUser || !backendSettings || backendSyncInFlight.current) return;
+    if (!backendSettings.cloud_sync_enabled && !backendSettings.listening_history_enabled) {
+      showToast("Turn on Cloud sync or Listening history in Sync & privacy first.");
+      return;
+    }
+    backendSyncInFlight.current = true;
+    setBackendSyncBusy(true);
+    try {
+      await latestYoutubeLibrarySync.current();
+      await syncBackendLibrary(backendUser, backendSettings);
+      await flushListeningEvents();
+      showToast("MichoPlay is synced.");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Couldn’t sync your MichoPlay account.");
+    } finally {
+      backendSyncInFlight.current = false;
+      setBackendSyncBusy(false);
+    }
+  }
+  async function flushListeningEvents() {
+    if (listeningFlushInFlight.current || !backendUser || !backendSettings?.listening_history_enabled || !backendSettings.analytics_sync_enabled) return;
+    listeningFlushInFlight.current = true;
+    try {
+      let pending = stored<ListeningEvent[]>("pending-listening-events", []);
+      while (pending.length) {
+        const batch = pending.slice(0, 100);
+        await backend.listeningEvents(batch);
+        const sent = new Set(batch.map((event) => event.id));
+        pending = pending.filter((event) => !sent.has(event.id));
+        saveStoredData("pending-listening-events", JSON.stringify(pending));
+      }
+    } catch {
+      // Keep the outbox on this device and retry after the next connection or sign-in.
+    } finally {
+      listeningFlushInFlight.current = false;
+    }
+  }
+  function enqueueListeningEvent(event: ListeningEvent) {
+    const pending = stored<ListeningEvent[]>("pending-listening-events", []);
+    saveStoredData("pending-listening-events", JSON.stringify([...pending, event].slice(-500)));
+    void flushListeningEvents();
+  }
+  function recordListeningSession(session: NonNullable<typeof listeningSessionRef.current>) {
+    const durationMs = Math.max(1, session.durationMs);
+    const listenedMs = Math.min(durationMs, Math.max(0, Math.round(session.heardMs)));
+    if (listenedMs < 1000 || privateSessionActive || !backendSettings?.listening_history_enabled || !backendSettings.analytics_sync_enabled) return;
+    const now = Date.now();
+    const source = session.source ?? "";
+    const playbackSource: ListeningEvent["playback_source"] = source.includes("favorites") ? "favorites"
+      : source.includes("playlist") ? "playlist"
+        : source.includes("discovery") ? "discovery"
+          : source.includes("queue") ? "queue" : "library";
+    enqueueListeningEvent({
+      id: crypto.randomUUID(),
+      title: session.title,
+      artist: session.artist || "Unknown artist",
+      started_at: new Date(session.startedAt).toISOString(),
+      ended_at: new Date(Math.max(now, session.startedAt + 1)).toISOString(),
+      listened_ms: listenedMs,
+      duration_ms: durationMs,
+      completed: listenedMs >= durationMs * 0.9,
+      skipped: listenedMs < Math.min(30_000, durationMs * 0.5),
+      repeated: false,
+      playback_source: playbackSource,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      device_id: deviceNameAndPlatform().id,
+      private_session: false,
+    });
+  }
+  async function completeBackendSignIn(code: string) {
+    if (oauthCodesHandled.current.has(code)) return;
+    oauthCodesHandled.current.add(code);
+    const verifier = takePkceVerifier();
+    if (!verifier) {
+      const message = "This sign-in expired. Start again from your profile menu.";
+      setBackendAuthError(message);
+      setBackendAuthBusy(false);
+      showToast(message);
+      return;
+    }
+    setBackendAuthError("");
+    setBackendAuthBusy(true);
+    try {
+      const user = await exchangeGoogleCode(code, verifier, deviceNameAndPlatform().name);
+      setBackendUser(user);
+      setBackendLastSyncedAt(stored(`backend-last-synced-${user.id}`, null));
+      setBackendAuthError("");
+      const [settings] = await Promise.all([
+        backend.settings(),
+        backend.registerDevice(deviceNameAndPlatform()),
+      ]);
+      setBackendSettings(settings);
+      saveStoredData("backend-settings", JSON.stringify(settings));
+      await syncBackendLibrary(user, settings);
+      void flushListeningEvents();
+      showToast(`Signed in as ${user.name}.`);
+    } catch (error) {
+      const message = googleSignInExchangeError(error);
+      setBackendAuthError(message);
+      showToast(message);
+    } finally {
+      setBackendAuthBusy(false);
+    }
+  }
+  async function syncBackendLibrary(user: BackendUser, settings: BackendSettings, localTracks: Track[] = tracks) {
+    if (settings.cloud_sync_enabled && settings.playlist_sync_enabled) {
+    const marker = `backend-initial-sync-${user.id}`;
+    if (!stored(marker, false)) {
+      const pendingKey = `backend-guest-merge-${user.id}`;
+      let mutations = stored<Record<string, unknown>[] | null>(pendingKey, null);
+      if (!mutations) {
+        const localPlaylists = playlists.filter((playlist) => playlist.name.trim().toLocaleLowerCase() !== "youtube");
+        const hasLocalData = localPlaylists.length > 0 || favorites.length > 0;
+        const merge = hasLocalData && window.confirm(`Sync this device’s ${localPlaylists.length} playlists and ${favorites.length} favorite songs to ${user.name}’s account?`);
+        if (merge) {
+          mutations = [];
+          for (const playlist of localPlaylists) {
+            const playlistId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(playlist.id) ? playlist.id : crypto.randomUUID();
+            mutations.push({ mutation_id: crypto.randomUUID(), entity_type: "playlist", entity_id: playlistId, operation: "upsert", base_revision: 0, payload: { name: playlist.name } });
+            playlist.trackIds.forEach((trackId, position) => {
+              const track = localTracks.find((item) => item.id === trackId);
+              if (!track || !isKnownArtist(track.artist)) return;
+              mutations!.push({ mutation_id: crypto.randomUUID(), entity_type: "playlist_song", entity_id: crypto.randomUUID(), operation: "upsert", base_revision: 0, payload: { playlist_id: playlistId, title: track.title, artist: track.artist, position } });
+            });
+          }
+          for (const trackId of favorites) {
+            const track = localTracks.find((item) => item.id === trackId);
+            if (track && isKnownArtist(track.artist)) mutations.push({ mutation_id: crypto.randomUUID(), entity_type: "favorite", entity_id: crypto.randomUUID(), operation: "upsert", base_revision: 0, payload: { title: track.title, artist: track.artist } });
+          }
+          saveStoredData(pendingKey, JSON.stringify(mutations));
+        } else {
+          mutations = [];
+        }
+      }
+      if (mutations.length && apiToken()) {
+        for (let offset = 0; offset < mutations.length; offset += 100) {
+          await backendRequest("/sync/merge-guest", { method: "POST", body: { confirmed: true, mutations: mutations.slice(offset, offset + 100) } });
+        }
+      }
+      saveStoredData(pendingKey, "null");
+      saveStoredData(marker, JSON.stringify(true));
+    }
+
+    const [remotePlaylists, remoteFavorites] = await Promise.all([backend.playlists(), backend.favorites()]);
+    setCloudPlaylists(remotePlaylists);
+    setCloudFavorites(remoteFavorites);
+    saveStoredData("cloud-playlists", JSON.stringify(remotePlaylists));
+    saveStoredData("cloud-favorites", JSON.stringify(remoteFavorites));
+    const identity = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const localTrackFor = (title: string, artist: string) => localTracks.find((track) => identity(track.title) === identity(title) && identity(track.artist) === identity(artist));
+    const nextFavoriteIds = { ...cloudFavoriteIds };
+    const favoriteTrackIds: number[] = [];
+    remoteFavorites.forEach((favorite) => {
+      if (!isKnownArtist(favorite.artist)) return;
+      const track = localTrackFor(favorite.title, favorite.artist);
+      if (!track) return;
+      favoriteTrackIds.push(track.id);
+      nextFavoriteIds[String(track.id)] = favorite.id;
+    });
+    setCloudFavoriteIds(nextFavoriteIds);
+    saveStoredData("cloud-favorite-ids", JSON.stringify(nextFavoriteIds));
+    setFavorites((current) => [...new Set([...current, ...favoriteTrackIds])]);
+
+    const nextCloudPlaylistSync = { ...cloudPlaylistSync };
+    const mappedPlaylists = remotePlaylists.map((playlist) => {
+      const entries: Record<string, string> = {};
+      const trackIds = playlist.songs.flatMap((song) => {
+        if (!isKnownArtist(song.artist)) return [];
+        const track = localTrackFor(song.title, song.artist);
+        if (!track) return [];
+        entries[String(track.id)] = song.id;
+        return [track.id];
+      });
+      nextCloudPlaylistSync[playlist.id] = { revision: playlist.revision, entries };
+      return { id: playlist.id, name: playlist.name, trackIds };
+    });
+    cloudPlaylistSyncRef.current = nextCloudPlaylistSync;
+    setCloudPlaylistSync(nextCloudPlaylistSync);
+    saveStoredData("cloud-playlist-sync", JSON.stringify(nextCloudPlaylistSync));
+    setPlaylists((current) => {
+      const merged = new Map(current.map((playlist) => [playlist.id, playlist]));
+      for (const playlist of mappedPlaylists) {
+        const existing = merged.get(playlist.id);
+        merged.set(playlist.id, existing ? { ...existing, name: playlist.name, trackIds: [...new Set([...existing.trackIds, ...playlist.trackIds])] } : playlist);
+      }
+      return [...merged.values()];
+    });
+    }
+    else {
+      setCloudPlaylists([]);
+      setCloudFavorites([]);
+      saveStoredData("cloud-playlists", "[]");
+      saveStoredData("cloud-favorites", "[]");
+    }
+    if (settings.listening_history_enabled) {
+      try {
+        const identity = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+        const historyByTrack = new Map<number, ListeningRecord>();
+        let cursor: string | null = null;
+        for (let pageNumber = 0; pageNumber < 20; pageNumber += 1) {
+          const page = await backend.listeningHistory(cursor);
+          for (const event of page.data) {
+            const track = tracks.find((item) => identity(item.title) === identity(event.title) && identity(item.artist) === identity(event.artist));
+            if (!track) continue;
+            const time = new Date(event.started_at).getTime();
+            const existing = historyByTrack.get(track.id);
+            historyByTrack.set(track.id, {
+              trackId: track.id,
+              lastPlayedAt: Math.max(existing?.lastPlayedAt ?? 0, time),
+              playCount: (existing?.playCount ?? 0) + 1,
+              positionMs: time >= (existing?.lastPlayedAt ?? 0) ? event.listened_ms : existing?.positionMs ?? 0,
+              durationMs: event.duration_ms,
+            });
+          }
+          if (!page.next_cursor || !page.data.length || page.next_cursor === cursor) break;
+          cursor = page.next_cursor;
+        }
+        if (historyByTrack.size) {
+          setListeningHistory((current) => {
+            const merged = new Map(current.map((entry) => [entry.trackId, entry]));
+            for (const [trackId, remote] of historyByTrack) {
+              const local = merged.get(trackId);
+              merged.set(trackId, {
+                ...remote,
+                playCount: Math.max(remote.playCount, local?.playCount ?? 0),
+                lastPlayedAt: Math.max(remote.lastPlayedAt, local?.lastPlayedAt ?? 0),
+                positionMs: local?.lastPlayedAt && local.lastPlayedAt > remote.lastPlayedAt ? local.positionMs : remote.positionMs,
+              });
+            }
+            return [...merged.values()].sort((a, b) => b.lastPlayedAt - a.lastPlayedAt).slice(0, 500);
+          });
+        }
+      } catch {
+        // Account playback history remains local when its cloud endpoint is unavailable.
+      }
+    }
+    const syncedAt = new Date().toISOString();
+    setBackendLastSyncedAt(syncedAt);
+    saveStoredData(`backend-last-synced-${user.id}`, JSON.stringify(syncedAt));
+  }
+  useEffect(() => {
+    if (!backendUser || !backendSettings || (!backendSettings.cloud_sync_enabled && !backendSettings.listening_history_enabled)) return;
+    void flushListeningEvents();
+    let active = true;
+    const syncWhenAvailable = () => {
+      if (!active || !navigator.onLine || document.visibilityState !== "visible" || backendSyncInFlight.current) return;
+      backendSyncInFlight.current = true;
+      void syncBackendLibrary(backendUser, backendSettings)
+        .catch(() => {
+          // Retry on the next online, foreground, or interval event.
+        })
+        .finally(() => {
+          backendSyncInFlight.current = false;
+          if (active) void flushListeningEvents();
+        });
+    };
+    const timer = window.setInterval(syncWhenAvailable, 60_000);
+    window.addEventListener("online", syncWhenAvailable);
+    document.addEventListener("visibilitychange", syncWhenAvailable);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("online", syncWhenAvailable);
+      document.removeEventListener("visibilitychange", syncWhenAvailable);
+    };
+  }, [backendUser?.id, backendSettings?.cloud_sync_enabled, backendSettings?.playlist_sync_enabled, backendSettings?.listening_history_enabled, backendSettings?.analytics_sync_enabled]);
+  function saveCloudPlaylistSync(id: string, value: { revision: number; entries: Record<string, string> } | null) {
+    const next = { ...cloudPlaylistSyncRef.current };
+    if (value) next[id] = value;
+    else delete next[id];
+    cloudPlaylistSyncRef.current = next;
+    setCloudPlaylistSync(next);
+    saveStoredData("cloud-playlist-sync", JSON.stringify(next));
+  }
+  async function createCloudPlaylist(playlist: Playlist, discovery?: { trackId: number; metadata: { url?: string; artwork?: string; spotify_url?: string } }) {
+    if (!backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
+    try {
+      let remote = await backend.createPlaylist({ id: playlist.id, name: playlist.name });
+      const entries: Record<string, string> = {};
+      for (const [position, trackId] of playlist.trackIds.entries()) {
+        const track = tracks.find((item) => item.id === trackId);
+        if (!track || !isKnownArtist(track.artist)) continue;
+        const added = await backend.addPlaylistSong(remote.id, remote.revision, {
+          entry_id: crypto.randomUUID(), title: track.title, artist: track.artist, position,
+          ...(discovery?.trackId === trackId ? { source_url: discovery.metadata.url, image_url: discovery.metadata.artwork, spotify_url: discovery.metadata.spotify_url } : {}),
+        });
+        entries[String(trackId)] = added.id;
+        remote = { ...remote, revision: added.playlist_revision };
+      }
+      saveCloudPlaylistSync(remote.id, { revision: remote.revision, entries });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Playlist didn’t sync.");
+    }
+  }
+  async function addCloudPlaylistTrack(playlist: Playlist, track: Track, position: number, discovery?: { url?: string; artwork?: string; spotify_url?: string }) {
+    if (!backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
+    if (!isKnownArtist(track.artist)) return;
+    try {
+      let remote = cloudPlaylistSync[playlist.id];
+      if (!remote) {
+        await createCloudPlaylist(playlist, discovery ? { trackId: track.id, metadata: discovery } : undefined);
+        return;
+      }
+      const added = await backend.addPlaylistSong(playlist.id, remote.revision, {
+        entry_id: crypto.randomUUID(), title: track.title, artist: track.artist, position,
+        ...(discovery ? { source_url: discovery.url, image_url: discovery.artwork, spotify_url: discovery.spotify_url } : {}),
+      });
+      saveCloudPlaylistSync(playlist.id, { revision: added.playlist_revision, entries: { ...remote.entries, [String(track.id)]: added.id } });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Song didn’t sync to the playlist.");
+    }
+  }
+  async function removeCloudPlaylistTrack(playlist: Playlist, track: Track) {
+    if (!backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
+    const remote = cloudPlaylistSync[playlist.id];
+    const entryId = remote?.entries[String(track.id)];
+    if (!remote || !entryId) return;
+    try {
+      await backend.removePlaylistSong(playlist.id, entryId, remote.revision);
+      const entries = { ...remote.entries };
+      delete entries[String(track.id)];
+      saveCloudPlaylistSync(playlist.id, { revision: remote.revision + 1, entries });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Song removal didn’t sync.");
+    }
+  }
+  async function signOutOfBackend() {
+    setBackendAuthBusy(true);
+    try {
+      await backend.logout();
+    } catch {
+      // Clear the local session even when the device is offline.
+    }
+    clearBackendSession();
+    setBackendUser(null);
+    setBackendSettings(null);
+    setBackendLastSyncedAt(null);
+    setCloudFavoriteIds({});
+    saveStoredData("cloud-favorite-ids", "{}");
+    setCloudFavorites([]);
+    setCloudPlaylists([]);
+    saveStoredData("cloud-favorites", "[]");
+    saveStoredData("cloud-playlists", "[]");
+    cloudPlaylistSyncRef.current = {};
+    setCloudPlaylistSync({});
+    saveStoredData("cloud-playlist-sync", "{}");
+    saveStoredData("backend-settings", "null");
+    setBackendAuthBusy(false);
+    showToast("Signed out of MichoPlay.");
+  }
+  async function updateBackendSettings(changes: Partial<BackendSettings>) {
+    if (!backendUser) {
+      signInToBackend();
+      return;
+    }
+    setBackendAuthBusy(true);
+    try {
+      const settings = await backend.updateSettings(changes);
+      setBackendSettings(settings);
+      saveStoredData("backend-settings", JSON.stringify(settings));
+      if (changes.listening_history_enabled === false || changes.analytics_sync_enabled === false) {
+        saveStoredData("pending-listening-events", "[]");
+      }
+      if (settings.cloud_sync_enabled && settings.playlist_sync_enabled) await syncBackendLibrary(backendUser, settings);
+      else {
+        setCloudFavorites([]);
+        setCloudPlaylists([]);
+        saveStoredData("cloud-favorites", "[]");
+        saveStoredData("cloud-playlists", "[]");
+      }
+      if (settings.listening_history_enabled && settings.analytics_sync_enabled) void flushListeningEvents();
+      showToast("Account settings saved.");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not save account settings.");
+    } finally {
+      setBackendAuthBusy(false);
+    }
+  }
   async function shareMichoPlay() {
     const title = "MichoPlay";
     const text =
@@ -3652,6 +4476,61 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       );
     }
   }
+  async function handOffShareLink(title: string, text: string, url: string) {
+    if (isAndroid && isTauri()) {
+      try {
+        await api.shareText(title, text, url);
+        return;
+      } catch {
+        // Fall through to the web share or clipboard path if the Android share sheet is unavailable.
+      }
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, text, url });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
+    await navigator.clipboard.writeText(`${text}\n\n${url}`);
+    showToast("Share link copied to the clipboard.");
+  }
+  async function shareSong(track: Track) {
+    setMenu(null);
+    if (!isKnownArtist(track.artist)) {
+      showToast("Add a valid artist before sharing this song.");
+      return;
+    }
+    try {
+      const url = await shareLinks.song(track);
+      await handOffShareLink(track.title, `Listen to ${track.title} by ${track.artist} on MichoPlay.`, url);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not share this song.");
+    }
+  }
+  async function sharePlaylist(playlist: Playlist) {
+    setPlaylistActionsOpen(false);
+    const songs = playlist.trackIds.flatMap((id) => {
+      const track = trackMap.get(id);
+      return track && !hiddenTrackSet.has(id) && isKnownArtist(track.artist) ? [{ title: track.title, artist: track.artist }] : [];
+    });
+    const excludedUnknownArtists = playlist.trackIds.filter((id) => {
+      const track = trackMap.get(id);
+      return track && !hiddenTrackSet.has(id) && !isKnownArtist(track.artist);
+    }).length;
+    if (!songs.length) {
+      showToast("This playlist has no songs with a known artist to share.");
+      return;
+    }
+    if (excludedUnknownArtists) showToast(`Skipped ${excludedUnknownArtists} ${excludedUnknownArtists === 1 ? "song" : "songs"} with unknown artists.`);
+    try {
+      const url = await shareLinks.playlist(playlist.name, songs);
+      await handOffShareLink(playlist.name, `Listen to the playlist ${playlist.name} on MichoPlay.`, url);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not share this playlist.");
+    }
+  }
   function openAboutUrl(url: string) {
     void openUrl(url).catch((error) =>
       setMessage(`Could not open the link: ${String(error)}`),
@@ -3674,13 +4553,19 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   function savePlaylist() {
     const name = playlistName.trim();
     if (!name || !dialog) return;
-    if (dialog.playlist)
+    if (dialog.playlist) {
       setPlaylists((prior) =>
         prior.map((item) =>
           item.id === dialog.playlist!.id ? { ...item, name } : item,
         ),
       );
-    else {
+      const remote = cloudPlaylistSync[dialog.playlist.id];
+      if (remote && backendUser && backendSettings?.cloud_sync_enabled && backendSettings.playlist_sync_enabled) {
+        void backend.updatePlaylist(dialog.playlist.id, remote.revision, { name }).then((updated) => {
+          saveCloudPlaylistSync(updated.id, { ...remote, revision: updated.revision });
+        }).catch((error) => showToast(error instanceof Error ? error.message : "Playlist name didn’t sync."));
+      }
+    } else {
       const playlist: Playlist = {
         id: crypto.randomUUID(),
         name,
@@ -3689,6 +4574,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           : [...new Set(dialog.tracks?.map((track) => track.id) ?? [])],
       };
       setPlaylists((prior) => [...prior, playlist]);
+      void createCloudPlaylist(playlist);
       if (!dialog.target) {
         navigate({
           section: "Playlists",
@@ -3698,7 +4584,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     }
     setDialog(null);
   }
-  function addToPlaylist(playlist: Playlist, track: Track) {
+  function addToPlaylist(playlist: Playlist, track: Track, discovery?: { url?: string; artwork?: string; spotify_url?: string }) {
+    const isNewTrack = !playlist.trackIds.includes(track.id);
     setPlaylists((prior) =>
       prior.map((item) =>
         item.id === playlist.id && !item.trackIds.includes(track.id)
@@ -3706,6 +4593,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           : item,
       ),
     );
+    if (isNewTrack) void addCloudPlaylistTrack(playlist, track, playlist.trackIds.length, discovery);
     setMenu(null);
     showToast(`Added to ${playlist.name}.`);
   }
@@ -3754,18 +4642,24 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       ),
     [listeningHistory],
   );
-  const rows = (items: Track[], emptyTitle = "No songs here") => (
+  const rows = (_items: Track[], emptyTitle = "No songs here") => (
     <TrackRows
-      items={items}
+      items={mergedVisibleTracks}
       player={collectionPlayer}
       favorites={favoriteSet}
       compact={compact}
       rowHeight={isAndroid ? 64 : undefined}
       playCounts={playCounts}
       showPlayCount={page.section === "Recently Played"}
-      onPlay={(track) => playCollection(track, items)}
+      onPlay={(track) => { if (track.id > 0) playCollection(track, sortedVisibleTracks); }}
       onFavorite={toggleFavorite}
       onMenu={openTrackMenu}
+      cloudSongs={cloudSongsByTrackId}
+      downloads={youtubeDownloads}
+      cloudDownloadBusy={sharedDownloadBusy}
+      onDownloadCloudSong={(song) => void downloadSharedSong(song)}
+      onCloudDownloadControl={(id, action) => { void controlYoutubeDownload(id, action); }}
+      onRemoveCloudSong={selectedPlaylist ? (song) => confirmRemoveCloudPlaylistSong(selectedPlaylist, song) : undefined}
       emptyTitle={
         scanning
           ? "Scanning music…"
@@ -4254,8 +5148,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   <small className="library-item-meta">
                     <ListMusic size={12} />
                     <span className="library-item-count">
-                      {playlist.trackIds.length}{" "}
-                      {playlist.trackIds.length === 1 ? "song" : "songs"}
+                      {playlistSongCount(playlist)}{" "}
+                      {playlistSongCount(playlist) === 1 ? "song" : "songs"}
                     </span>
                   </small>
                 </span>
@@ -4358,15 +5252,24 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     <Search size={24} />
                   </button>
                 )}
-                <button
-                  className="mobile-icon-button"
-                  aria-label="Settings"
-                  onClick={() => {
-                    navigate({ section: "Settings" });
-                  }}
-                >
-                  <Settings2 size={20} />
-                </button>
+                <ProfileMenu
+                  onSettings={() => navigate({ section: "Settings" })}
+                  onRecents={() => navigate({ section: "Home" })}
+                  supportUrl={michoplayGithubUrl}
+                  user={backendUser}
+                  settings={backendSettings}
+                  authBusy={backendAuthBusy}
+                  authError={backendAuthError}
+                  lastSyncedAt={backendLastSyncedAt}
+                  syncBusy={backendSyncBusy}
+                  mobileSidebar
+                  onSignIn={signInToBackend}
+                  onAccountDashboard={() => void openAccountDashboard()}
+                  onSignOut={() => void signOutOfBackend()}
+                  onUpdateSettings={(settings) => void updateBackendSettings(settings)}
+                  onPrivateSessionChange={setPrivateSessionActive}
+                  onSyncNow={() => void syncBackendNow()}
+                />
               </div>
             </header>
           )}
@@ -4428,8 +5331,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             <button
               className="icon-button"
               aria-label="Go back"
-              disabled={history.index === 0 && !(page.section === "Discover" && discoverNavigation.canGoBack)}
+              disabled={!sharedPreview && history.index === 0 && !(page.section === "Discover" && discoverNavigation.canGoBack)}
               onClick={() => {
+                if (sharedPreview) { closeSharedPreview(); return; }
                 if (page.section === "Discover" && discoverBackRef.current?.()) return;
                 travel(-1);
               }}
@@ -4475,6 +5379,23 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           >
             <Settings2 size={18} />
           </button>
+          <ProfileMenu
+            onSettings={() => navigate({ section: "Settings" })}
+            onRecents={() => navigate({ section: "Home" })}
+            supportUrl={michoplayGithubUrl}
+            user={backendUser}
+            settings={backendSettings}
+            authBusy={backendAuthBusy}
+            authError={backendAuthError}
+            lastSyncedAt={backendLastSyncedAt}
+            syncBusy={backendSyncBusy}
+            onSignIn={signInToBackend}
+            onAccountDashboard={() => void openAccountDashboard()}
+            onSignOut={() => void signOutOfBackend()}
+            onUpdateSettings={(settings) => void updateBackendSettings(settings)}
+            onPrivateSessionChange={setPrivateSessionActive}
+            onSyncNow={() => void syncBackendNow()}
+          />
         </header>
         <div
           className={`work-area ${showPanel ? "with-panel" : "without-panel"}`}
@@ -4516,7 +5437,25 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     <span>{scanProgress?.phase ?? startupPhase}</span>
                   </div>
                 )}
-                {page.section === "Replay" ? (
+                {sharedPreview ? (
+                  <SharedLinkPreview
+                    state={sharedPreview}
+                    tracks={tracks}
+                    downloads={youtubeDownloads}
+                    busy={sharedDownloadBusy}
+                    currentTrackId={player.currentTrackId}
+                    isPlaying={player.isPlaying}
+                    isAndroid={isAndroid}
+                    favorites={favoriteSet}
+                    onBack={closeSharedPreview}
+                    onPlay={(track) => playCollection(track, [track])}
+                    onPlaySongs={(items) => { if (items[0]) playCollection(items[0], items); }}
+                    onFavorite={toggleFavorite}
+                    onMenu={openTrackMenu}
+                    onDownload={(item) => void downloadSharedSong(item)}
+                    onDownloadMissing={(title, items) => void downloadSharedPlaylist(title, items)}
+                  />
+                ) : page.section === "Replay" ? (
                   <ReplayScreen
                     tracks={availableTracks}
                     currentTrackId={player.currentTrackId}
@@ -4795,7 +5734,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                             {isYoutubePlaylist
                               ? "Download audio from YouTube by searching or pasting a link."
                               : listPage
-                                ? `${collectionTracks.length} ${collectionTracks.length === 1 ? "Song" : "Songs"} · ${headingTime(collectionDurationMs)}`
+                                ? `${collectionSongCount} ${collectionSongCount === 1 ? "Song" : "Songs"}${cloudOnlySongs.length ? " · includes cloud songs" : ` · ${headingTime(collectionDurationMs)}`}`
                                 : page.section === "Home"
                                   ? `${folders.length} music folders`
                                   : page.section === "Albums"
@@ -5102,6 +6041,17 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                             >
                               <Shuffle size={18} />
                             </button>
+                            {selectedPlaylist && selectedPlaylist.name.trim().toLocaleLowerCase() !== "youtube" && (
+                              <button
+                                className="round-button playlist-download-control"
+                                aria-label={`Download cloud songs from ${selectedPlaylist.name}`}
+                                title="Download cloud songs"
+                                disabled={!(cloudPlaylistExtraCounts.get(selectedPlaylist.id) ?? 0) || Boolean(playlistDownloadBusy) || sharedDownloadBusy}
+                                onClick={() => void downloadPlaylist(selectedPlaylist)}
+                              >
+                                {playlistDownloadBusy === selectedPlaylist.id ? <LoaderCircle className="shared-page-spinner" size={19} /> : <Download size={19} />}
+                              </button>
+                            )}
                             {listPage && !isYoutubePlaylist && (
                               <button
                                 className="icon-button playlist-search-toggle"
@@ -5252,6 +6202,21 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                                     </button>
                                     <button
                                       role="menuitem"
+                                      onClick={() => void sharePlaylist(selectedPlaylist)}
+                                    >
+                                      <Share2 size={15} />
+                                      Share playlist
+                                    </button>
+                                    <button
+                                      role="menuitem"
+                                      disabled={Boolean(playlistDownloadBusy) || sharedDownloadBusy || !(cloudPlaylistExtraCounts.get(selectedPlaylist.id) ?? 0)}
+                                      onClick={() => void downloadPlaylist(selectedPlaylist)}
+                                    >
+                                      <Download size={15} />
+                                      {playlistDownloadBusy === selectedPlaylist.id ? "Finding cloud downloads…" : "Download cloud songs"}
+                                    </button>
+                                    <button
+                                      role="menuitem"
                                       onClick={() => {
                                         setPlaylistActionsOpen(false);
                                         newPlaylist(
@@ -5331,7 +6296,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                         availableTracks={availableTracks}
                         folders={folders}
                         isScanning={scanning}
-                        favoriteCount={favorites.length}
+                        favoriteCount={favorites.length + cloudFavoriteOnlySongs.length}
                         navigate={(section) => {
                           navigate({ section });
                         }}
@@ -5483,6 +6448,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     forwardRef={discoverForwardRef}
                     onNavigationChange={setDiscoverNavigation}
                     onPlayLibraryTrack={(track) => playCollection(track, tracks, sourceId("discover"))}
+                    onFavoriteTrack={(trackId, discovery) => toggleFavorite(trackId, storeDiscoveryMetadata(trackId, discovery))}
+                    onAddToPlaylist={(playlist, localTrack, discovery) => addToPlaylist(playlist, localTrack, storeDiscoveryMetadata(localTrack.id, discovery))}
+                    onPlaySpotify={(url) => { void openUrl(url).catch(() => showToast("Could not open Spotify.")); }}
+                    playlists={playlists}
+                    favoriteTrackIds={favorites}
                     onBack={() => { if (history.index > 0) travel(-1); else navigate({ section: "Home" }); }}
                     libraryTracks={tracks}
                     downloads={youtubeDownloads}
@@ -6346,8 +7316,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                                   <span>
                                     <strong>{playlist.name}</strong>
                                     <small>
-                                      {playlistTracks.length}{" "}
-                                      {playlistTracks.length === 1
+                                      {playlistSongCount(playlist)}{" "}
+                                      {playlistSongCount(playlist) === 1
                                         ? "song"
                                         : "songs"}
                                     </small>
@@ -7360,6 +8330,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
               >
                 <Pencil size={15} />
                 Edit metadata
+              </button>
+              <button role="menuitem" onClick={() => void shareSong(menu.track)}>
+                <Share2 size={15} />
+                Share song
               </button>
               <div
                 className="playlist-menu-wrap"

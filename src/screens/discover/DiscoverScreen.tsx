@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import { ArrowLeft, Check, Disc3, Download, LoaderCircle, MoreHorizontal, Play, Radio, Search, UserRound, X } from "lucide-react";
 import { api } from "../../lib/api";
 import type { Track, YoutubeDownload, YoutubeSearchResult } from "../../lib/api";
+import type { Playlist } from "../../app/types";
 import { createLibraryTrackMatcher, matchYoutubeSong, normalizeText, songQuery } from "../../lib/catalogue-downloads";
 import { discovery } from "../../lib/discovery";
 import type { ArtistSuggestion, DiscoveryResults, DiscoveryTrack, Exploration } from "../../lib/discovery-contract";
@@ -20,6 +21,11 @@ type Props = {
   forwardRef: RefObject<(() => boolean) | null>;
   onNavigationChange: (state: { canGoBack: boolean; canGoForward: boolean }) => void;
   onPlayLibraryTrack: (track: Track) => void;
+  onFavoriteTrack: (trackId: number, discovery: DiscoveryTrack) => void;
+  onAddToPlaylist: (playlist: Playlist, localTrack: Track, discovery: DiscoveryTrack) => void;
+  onPlaySpotify: (url: string) => void;
+  playlists: Playlist[];
+  favoriteTrackIds: number[];
   libraryTracks: Track[];
   downloads: YoutubeDownload[];
   onQueue: (candidate: YoutubeSearchResult) => Promise<boolean>;
@@ -40,15 +46,21 @@ const signature = (view: View, query: string, genre: string) => view.kind === "s
 const isExploration = (view: View): view is Extract<View, { kind: Exploration }> => view.kind === "radio" || view.kind === "artist" || view.kind === "album";
 const needsDiscoveryResults = (view: View, query: string) => view.kind === "category" || view.kind === "artists" || view.kind === "radio-resolve" || isExploration(view) || (view.kind === "search" && Boolean(query.trim()));
 
-function Artwork({ track, onPlay }: { track: DiscoveryTrack; onPlay?: () => void }) {
+function Artwork({ track, onPlay, localArtworkKey }: { track: DiscoveryTrack; onPlay?: () => void; localArtworkKey?: string | null }) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [track.artwork]);
-  return <span className="discover-artwork">{track.artwork && !failed
-    ? <img src={track.artwork} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+  const [localArtwork, setLocalArtwork] = useState<string | null>(null);
+  useEffect(() => {
+    setFailed(false);
+    setLocalArtwork(null);
+    if (localArtworkKey) void api.artwork(localArtworkKey).then(setLocalArtwork).catch(() => setLocalArtwork(null));
+  }, [track.artwork, localArtworkKey]);
+  const image = localArtworkKey ? localArtwork : track.artwork;
+  return <span className="discover-artwork">{image && !failed
+    ? <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy={localArtworkKey ? undefined : "no-referrer"} onError={() => setFailed(true)} />
     : <Disc3 size={26} />}{onPlay && <button type="button" className="discover-artwork-play" aria-label={`Play ${track.name} from your library`} title="Play from library" onClick={onPlay}><Play size={15} fill="currentColor" /></button>}</span>;
 }
 
-function DiscoverContent({ active, onBack, backRef, forwardRef, onNavigationChange, onPlayLibraryTrack, libraryTracks, downloads, onQueue, onDownloadControl, initialQuery = "", initialTrack, initialLocalTrack, listeningArtists = [], artistSeeds = [], seedArtistOverride = "", browseRequest = 0, searchRequest = 0 }: Props) {
+function DiscoverContent({ active, onBack, backRef, forwardRef, onNavigationChange, onPlayLibraryTrack, onFavoriteTrack, onAddToPlaylist, onPlaySpotify, playlists, favoriteTrackIds, libraryTracks, downloads, onQueue, onDownloadControl, initialQuery = "", initialTrack, initialLocalTrack, listeningArtists = [], artistSeeds = [], seedArtistOverride = "", browseRequest = 0, searchRequest = 0 }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [genre, setGenre] = useState("");
   const [view, setView] = useState<View>({ kind: "browse" });
@@ -233,6 +245,15 @@ function DiscoverContent({ active, onBack, backRef, forwardRef, onNavigationChan
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
   }, [menu]);
+  useEffect(() => {
+    if (!menu) return;
+    const closeAway = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && !target.closest(".discover-actions")) setMenu(null);
+    };
+    document.addEventListener("pointerdown", closeAway);
+    return () => document.removeEventListener("pointerdown", closeAway);
+  }, [menu]);
 
   function search(value: string, nextGenre = genre) {
     const nextView: View = value.trim() ? { kind: "search" } : { kind: "browse" };
@@ -326,12 +347,19 @@ function DiscoverContent({ active, onBack, backRef, forwardRef, onNavigationChan
             const resumable = job?.status === "paused" || job?.status === "failed";
             const status = complete ? (saved ? "In library" : "Downloaded") : row?.pending ? "Finding…" : resumable ? (job?.status === "paused" ? "Resume" : "Retry") : working ? (job?.percent != null ? `${Math.round(job.percent)}%` : "Queued") : "Download";
             return <li className="discover-track" key={key}>
-              <Artwork track={track} onPlay={localTrack ? () => onPlayLibraryTrack(localTrack) : undefined} />
+              <Artwork track={track} localArtworkKey={localTrack?.artworkKey} onPlay={localTrack ? () => onPlayLibraryTrack(localTrack) : undefined} />
               <button className="discover-track-copy" disabled={!track.id} aria-label={`Open ${track.name} radio`} onClick={() => open({ kind: "radio", track })}><strong>{track.name}{track.explicit && <span className="discover-explicit" aria-label="Explicit">E</span>}</strong><span>{track.artist}</span></button>
               <span className="discover-duration">{track.duration_ms > 0 ? `${Math.floor(track.duration_ms / 60000)}:${String(Math.floor(track.duration_ms / 1000) % 60).padStart(2, "0")}` : "—"}</span>
               <button className={`discover-download${complete ? " is-complete" : ""}`} disabled={complete || row?.pending || working} aria-label={`${status}: ${track.name}`} onClick={() => resumable && job ? onDownloadControl(job.id, "resume") : void download(track)}>{row?.pending ? <LoaderCircle className="discover-spinner" size={16} /> : complete ? <Check size={16} /> : <Download size={16} />}<span>{status}</span></button>
               <div className="discover-actions"><button className="discover-more" aria-label={`Explore ${track.name}`} aria-expanded={menu === key} disabled={!track.id} onClick={() => setMenu(menu === key ? null : key)}><MoreHorizontal size={21} /></button>
-                {menu === key && <div className="discover-action-menu" aria-label={`Explore ${track.name}`}><button onClick={() => open({ kind: "radio", track })}><Radio size={17} />Song radio</button><button onClick={() => open({ kind: "artist", track })}><UserRound size={17} />Artist top songs</button><button onClick={() => open({ kind: "album", track })}><Disc3 size={17} />View album</button><button onClick={() => setMenu(null)}><X size={17} />Close</button></div>}
+                {menu === key && <div className="discover-action-menu" aria-label={`Actions for ${track.name}`}>
+                  {localTrack ? <>
+                    <button onClick={() => { onFavoriteTrack(localTrack.id, track); setMenu(null); }}>{favoriteTrackIds.includes(localTrack.id) ? "Remove from Liked Songs" : "Add to Liked Songs"}</button>
+                    {playlists.map((playlist) => <button key={playlist.id} onClick={() => { onAddToPlaylist(playlist, localTrack, track); setMenu(null); }}>Add to {playlist.name}</button>)}
+                  </> : <button disabled title="Download this song first to save it in your local library">Download first to save</button>}
+                  {track.spotify_url && <button onClick={() => { onPlaySpotify(track.spotify_url!); setMenu(null); }}>Play on Spotify</button>}
+                  <button onClick={() => open({ kind: "radio", track })}><Radio size={17} />Song radio</button><button onClick={() => open({ kind: "artist", track })}><UserRound size={17} />Artist top songs</button><button onClick={() => open({ kind: "album", track })}><Disc3 size={17} />View album</button>
+                </div>}
               </div>
               {row?.message && <p className="discover-row-message" role="status">{row.message}</p>}
             </li>;
@@ -350,6 +378,9 @@ export function DiscoverScreen(props: Props) {
     onQueue: (candidate: YoutubeSearchResult) => latest.current.onQueue(candidate),
     onDownloadControl: (id: string, action: "resume") => latest.current.onDownloadControl(id, action),
     onPlayLibraryTrack: (track: Track) => latest.current.onPlayLibraryTrack(track),
+    onFavoriteTrack: (trackId: number, discovery: DiscoveryTrack) => latest.current.onFavoriteTrack(trackId, discovery),
+    onAddToPlaylist: (playlist: Playlist, localTrack: Track, discovery: DiscoveryTrack) => latest.current.onAddToPlaylist(playlist, localTrack, discovery),
+    onPlaySpotify: (url: string) => latest.current.onPlaySpotify(url),
   }), []);
   return <MemoDiscoverContent {...props} {...actions} />;
 }

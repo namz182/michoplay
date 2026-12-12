@@ -97,7 +97,6 @@ function HomeContent({
         onNavigate={navigate}
         onYoutube={openYoutube}
         onSpotify={openSpotify}
-        onDiscover={openDiscover}
         favoriteCount={favoriteCount}
         onFavorites={openFavorites}
       />
