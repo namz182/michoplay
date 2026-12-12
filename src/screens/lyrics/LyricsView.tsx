@@ -1,12 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { Columns2, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, Rows3, Search, Sparkles, Zap, X } from "lucide-react";
+import { Columns2, Maximize2, Minus, MoreHorizontal, Music2, Plus, RotateCcw, Rows3, Search, Sparkles, Zap, X } from "lucide-react";
 import { Cover } from "../../app/Artwork";
 import { api, type LyricsData, type LyricsSearchResult, type Track } from "../../lib/api";
 
 type LyricWord = { text: string; startMs: number; endMs: number };
 type Line = { timeMs: number; endMs: number; text: string; words: LyricWord[]; speaker?: string };
-type LyricsMode = "scroll" | "alternating" | "kinetic" | "assembly";
+type LyricsMode = "scroll" | "alternating" | "kinetic" | "assembly" | "karaoke";
 
 function timestampMs(minutes: string, seconds: string, fraction?: string) {
   const milliseconds = (fraction ?? "0").padEnd(3, "0").slice(0, 3);
@@ -133,6 +133,36 @@ const LyricsLineList = memo(function LyricsLineList({
     }) : plainLines.map((line, index) => <p className={line.trim().length <= 11 ? "short" : undefined} key={index}>{line}</p>)}
   </div>;
 });
+
+function KaraokeLyrics({
+  lines, active, positionMs, displayOffsetMs, onSeek,
+}: {
+  lines: Line[]; active: number; positionMs: number; displayOffsetMs: number; onSeek?: (positionMs: number) => void;
+}) {
+  const current = Math.max(0, Math.min(active < 0 ? 0 : active, lines.length - 1));
+  const first = Math.max(0, current - 1);
+  const visibleLines = lines.slice(first, Math.min(lines.length, first + 3));
+
+  return <div className="lyrics-presentation lyrics-karaoke" aria-live="polite">
+    {visibleLines.map((line) => {
+      const lineIndex = lines.indexOf(line);
+      const state = lineIndex === active ? "active" : lineIndex < active ? "past" : "upcoming";
+      return <p
+        className={`lyrics-karaoke-line ${state}`}
+        key={`${line.timeMs}-${lineIndex}`}
+        role={onSeek ? "button" : undefined}
+        tabIndex={onSeek ? 0 : undefined}
+        onClick={onSeek ? () => onSeek(Math.max(0, line.timeMs + displayOffsetMs)) : undefined}
+        onKeyDown={onSeek ? (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onSeek(Math.max(0, line.timeMs + displayOffsetMs));
+          }
+        } : undefined}
+      >{lineWords(line, positionMs, displayOffsetMs)}</p>;
+    })}
+  </div>;
+}
 
 function AlternatingLyrics({
   lines, active, positionMs, displayOffsetMs,
@@ -367,6 +397,7 @@ export function LyricsView({
           <button className={presentationMode === "alternating" ? "active" : ""} type="button" aria-label="Alternating side-block lyrics" title="Alternating lyrics" aria-pressed={presentationMode === "alternating"} onClick={() => setMode("alternating")}><Columns2 size={15} /><span>Sides</span></button>
           <button className={presentationMode === "kinetic" ? "active" : ""} type="button" aria-label="Kinetic side-snap lyrics" title="Kinetic lyrics" aria-pressed={presentationMode === "kinetic"} onClick={() => setMode("kinetic")}><Zap size={15} /><span>Kinetic</span></button>
           <button className={presentationMode === "assembly" ? "active" : ""} type="button" aria-label="Word assembly lyrics" title="Word assembly" aria-pressed={presentationMode === "assembly"} onClick={() => setMode("assembly")}><Sparkles size={15} /><span>Words</span></button>
+          <button className={presentationMode === "karaoke" ? "active" : ""} type="button" aria-label="Karaoke lyrics" title="Karaoke lyrics" aria-pressed={presentationMode === "karaoke"} onClick={() => setMode("karaoke")}><Music2 size={15} /><span>Karaoke</span></button>
         </div>
         {source === "YouTube:captions" && <button type="button" aria-label="Find song lyrics to replace captions" title="Find song lyrics" onClick={openSearch}><Search size={17} /></button>}
         <button type="button" className={draftOffsetMs !== offsetMs ? "lyrics-actions-unsaved" : undefined} aria-label={`${actionsOpen ? "Hide" : "Show"} lyrics actions${draftOffsetMs !== offsetMs ? ", unsaved timing changes" : ""}`} aria-expanded={actionsOpen} title={draftOffsetMs !== offsetMs ? "Unsaved timing changes" : actionsOpen ? "Hide actions" : "Lyrics actions"} onClick={toggleActions}><MoreHorizontal size={19} /></button>
@@ -417,7 +448,7 @@ export function LyricsView({
     </div> : <>
       {errorAlert}
       {lines.length || plainLines.length ? lines.length && presentationMode !== "scroll" ? (
-        presentationMode === "alternating" ? <AlternatingLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} /> : presentationMode === "kinetic" ? <KineticLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} audioAmplitude={audioAmplitude} /> : <AssemblyLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} />
+        presentationMode === "alternating" ? <AlternatingLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} /> : presentationMode === "kinetic" ? <KineticLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} audioAmplitude={audioAmplitude} /> : presentationMode === "assembly" ? <AssemblyLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} /> : <KaraokeLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} onSeek={onSeek ? seekTo : undefined} />
       ) : <LyricsLineList
         lines={lines}
         plainLines={plainLines}

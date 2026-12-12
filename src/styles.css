@@ -1840,6 +1840,63 @@ button:disabled {
 }
 .lyrics-assembly-word.active { color: var(--brand-highlight); opacity: 1; filter: brightness(1.14); }
 .lyrics-assembly-word.past { color: #fff; opacity: 0.88; }
+.lyrics-karaoke {
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(22px, 4vh, 48px);
+  padding: clamp(28px, 5vh, 64px) 7%;
+  text-align: center;
+  background: radial-gradient(circle at 50% 50%, rgba(216, 238, 228, 0.08), transparent 52%);
+}
+.lyrics-karaoke-line {
+  width: min(92%, 820px);
+  margin: 0;
+  color: rgba(248, 247, 244, 0.34);
+  font-size: clamp(24px, 3.8vw, 44px);
+  font-weight: 780;
+  line-height: 1.28;
+  opacity: 0.34;
+  filter: blur(1.1px);
+  transform: translateY(8px) scale(0.94);
+  transition: color 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease, filter 360ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: lyric-karaoke-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lyrics-karaoke-line.upcoming {
+  opacity: 0.38;
+  transform: translateY(8px) scale(0.96);
+}
+.lyrics-karaoke-line.past {
+  opacity: 0.2;
+  transform: translateY(-8px) scale(0.92);
+}
+.lyrics-karaoke-line.active {
+  z-index: 1;
+  color: #f8f7f4;
+  opacity: 1;
+  filter: none;
+  transform: translateY(-3px) scale(1.04);
+}
+.lyrics-karaoke-line span {
+  display: inline-block;
+  transition: color 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease, filter 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lyrics-karaoke-line span.active {
+  color: var(--brand-highlight);
+  opacity: 1;
+  filter: brightness(1.14);
+  transform: translateY(-2px) scale(1.04);
+}
+.lyrics-karaoke-line span.past {
+  color: #fff;
+  opacity: 0.86;
+}
+.lyrics-karaoke-line[role="button"] { cursor: pointer; }
+.lyrics-karaoke-line[role="button"]:focus-visible {
+  border-radius: 5px;
+  outline: 2px solid var(--brand-highlight);
+  outline-offset: 7px;
+}
 @keyframes lyric-stanza-enter {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -1855,6 +1912,10 @@ button:disabled {
 @keyframes lyric-word-assemble {
   from { opacity: 0.15; transform: translate3d(var(--word-entry-x), var(--word-entry-y), 0) scale(0.97); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes lyric-karaoke-enter {
+  from { opacity: 0; transform: translateY(18px) scale(0.94); }
+  to { opacity: 0.34; transform: translateY(8px) scale(0.94); }
 }
 @media (max-width: 700px) {
   .lyrics-heading > .lyrics-actions { gap: 5px; }
@@ -1872,6 +1933,8 @@ button:disabled {
   .lyrics-kinetic-phrase { width: min(78%, 520px); }
   .lyrics-assembly { padding-inline: 9%; }
   .lyrics-assembly-phrase { width: min(82%, 540px); }
+  .lyrics-karaoke { padding-inline: 6%; gap: 20px; }
+  .lyrics-karaoke-line { width: 100%; font-size: clamp(22px, 7vw, 32px); }
 }
 .lyrics-scroll {
   display: grid;
@@ -1923,12 +1986,16 @@ button:disabled {
   .lyrics-alternating-stanza,
   .lyrics-kinetic-phrase,
   .lyrics-assembly-phrase,
-  .lyrics-assembly-word { animation: none; }
+  .lyrics-assembly-word,
+  .lyrics-karaoke-line { animation: none; }
   .lyrics-alternating-stanza p,
-  .lyrics-kinetic-phrase p { transition: color 120ms ease, opacity 120ms ease; }
+  .lyrics-kinetic-phrase p,
+  .lyrics-karaoke-line { transition: color 120ms ease, opacity 120ms ease; }
   .lyrics-alternating-stanza p.active,
   .lyrics-kinetic-phrase p.active,
-  .lyrics-assembly-word { transform: none !important; }
+  .lyrics-assembly-word,
+  .lyrics-karaoke-line.active,
+  .lyrics-karaoke-line span.active { transform: none !important; }
 }
 .lyrics-scroll p[role="button"]:focus-visible {
   border-radius: 3px;
