@@ -40,12 +40,18 @@
         },
         {
           "url": "http://localhost:8000/*"
+        },
+        {
+          "url": "https://open.spotify.com/*"
         }
       ]
     },
     {
       "identifier": "http:default",
       "allow": [
+        {
+          "url": "https://michoplay.mainza.dev/*"
+        },
         {
           "url": "https://michoplay-api.mainza.dev/*"
         },

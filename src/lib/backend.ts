@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { fetch as nativeFetch } from "@tauri-apps/plugin-http";
-import { stored, saveStoredData } from "./storage";
+import { credential, saveCredential } from "./credentials";
+import { requestJson } from "./http-request";
 
 export type BackendUser = { id: string; name: string; email: string; created_at: string | null };
 export type BackendSettings = {
@@ -24,8 +25,10 @@ export function backendApiUrl(path: string): string {
   if (!configured) throw new BackendError("MichoPlay’s API URL is missing from the app configuration.", 0);
   try {
     const base = new URL(configured);
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
-    if ((base.protocol !== "https:" && !(import.meta.env.DEV && local && base.protocol === "http:")) || base.username || base.password) throw new Error();
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
+    const privateLan = /^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(base.hostname);
+    const devHttpAllowed = import.meta.env.DEV && (loopback || privateLan) && base.protocol === "http:";
+    if ((base.protocol !== "https:" && !devHttpAllowed) || base.username || base.password) throw new Error();
     return `${base.origin}/api${path.startsWith("/") ? path : `/${path}`}`;
   } catch {
     throw new BackendError("MichoPlay’s API URL is invalid. Check the app configuration.", 0);
@@ -33,12 +36,11 @@ export function backendApiUrl(path: string): string {
 }
 
 export function apiToken(): string | null {
-  const value = stored<unknown>("api-token", null);
-  return typeof value === "string" && value ? value : null;
+  return credential("api-token");
 }
 
 export function saveApiToken(token: string | null) {
-  saveStoredData("api-token", JSON.stringify(token));
+  return saveCredential("api-token", token);
 }
 
 export async function backendRequest<T>(path: string, options: {
@@ -53,19 +55,23 @@ export async function backendRequest<T>(path: string, options: {
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.auth !== false && token) headers.Authorization = `Bearer ${token}`;
 
-  let response: Response;
+  let response: Awaited<ReturnType<typeof requestJson>>;
   try {
-    response = await (isTauri() ? nativeFetch : window.fetch.bind(window))(url, {
+    response = await requestJson(isTauri() ? nativeFetch : window.fetch.bind(window), url, {
       method: options.method ?? "GET",
       headers,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "request_timeout") throw new BackendError("MichoPlay took too long to respond. Please try again.", 0);
     throw new BackendError("Could not reach MichoPlay. Check your connection and try again.", 0);
   }
 
-  const payload: unknown = response.status === 204 ? null : await response.json().catch(() => null);
+  const payload = response.payload;
   if (!response.ok) {
+    if (response.status === 401 && options.auth !== false && token && token === apiToken()) {
+      window.dispatchEvent(new Event("michoplay-session-expired"));
+    }
     const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
     const message = response.status >= 500
       ? "MichoPlay ran into a problem while saving that. Please try again."
@@ -78,11 +84,13 @@ export async function backendRequest<T>(path: string, options: {
             : "MichoPlay couldn’t complete that request. Try again.";
     throw new BackendError(message, response.status, typeof record.code === "string" ? record.code : undefined);
   }
+  if (response.status !== 204 && (!payload || typeof payload !== "object")) throw new BackendError("MichoPlay returned an incomplete response. Please try again.", 502);
   return payload as T;
 }
 
 export async function backendData<T>(path: string, options?: Parameters<typeof backendRequest>[1]): Promise<T> {
   const response = await backendRequest<{ data: T }>(path, options);
+  if (!response || !("data" in response)) throw new BackendError("MichoPlay returned an incomplete response. Please try again.", 502);
   return response.data;
 }
 

@@ -52,6 +52,9 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.withLock
 
 @InvokeArg
+class CredentialArgs { var key: String = ""; var value: String? = null }
+
+@InvokeArg
 class ReplayExportArgs { var name: String = ""; var mime: String = ""; var dataBase64: String = "" }
 
 @InvokeArg
@@ -135,6 +138,63 @@ class MetadataFileWriteArgs { var path: String = ""; var tempPath: String = "" }
 @TauriPlugin
 class MediaPlugin(private val activity: Activity) : Plugin(activity) {
   private val io = Executors.newCachedThreadPool()
+
+  @Command
+  fun credentialLoad(invoke: Invoke) {
+    io.execute {
+      try {
+        val args = invoke.parseArgs(CredentialArgs::class.java)
+        require(args.key in listOf("api-token", "auth-pkce-verifier"))
+        val encoded = activity.getSharedPreferences("michoplay-credentials", 0).getString(args.key, null)
+        val result = JSObject()
+        if (encoded != null) {
+          val pieces = encoded.split(":", limit = 2)
+          require(pieces.size == 2)
+          val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+          cipher.init(javax.crypto.Cipher.DECRYPT_MODE, credentialKey(), javax.crypto.spec.GCMParameterSpec(128, android.util.Base64.decode(pieces[0], android.util.Base64.NO_WRAP)))
+          result.put("value", String(cipher.doFinal(android.util.Base64.decode(pieces[1], android.util.Base64.NO_WRAP)), Charsets.UTF_8))
+        }
+        invoke.resolve(result)
+      } catch (_: Exception) { invoke.reject("Your saved session could not be opened securely. Please sign in again.") }
+    }
+  }
+
+  @Synchronized
+  private fun credentialKey(): javax.crypto.SecretKey {
+    val store = java.security.KeyStore.getInstance("AndroidKeyStore")
+    store.load(null)
+    val alias = "michoplay-session-key"
+    val existing = store.getKey(alias, null)
+    if (existing != null) return existing as javax.crypto.SecretKey
+    val generator = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore")
+    generator.init(android.security.keystore.KeyGenParameterSpec.Builder(alias, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+      .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+      .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).build())
+    return generator.generateKey()
+  }
+
+  @Command
+  fun credentialSave(invoke: Invoke) {
+    io.execute {
+      try {
+        val args = invoke.parseArgs(CredentialArgs::class.java)
+        require(args.key in listOf("api-token", "auth-pkce-verifier"))
+        val editor = activity.getSharedPreferences("michoplay-credentials", 0).edit()
+        val value = args.value
+        if (value == null) editor.remove(args.key)
+        else {
+          require(value.length <= 8192)
+          val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+          cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, credentialKey())
+          val encoded = android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP) + ":" + android.util.Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), android.util.Base64.NO_WRAP)
+          editor.putString(args.key, encoded)
+        }
+        check(editor.commit())
+        invoke.resolve()
+      } catch (_: Exception) { invoke.reject("Your session could not be saved securely. Please try again.") }
+    }
+  }
+
   private val downloads = CopyOnWriteArrayList<MutableMap<String, Any?>>()
   private val jobGenerations = ConcurrentHashMap<String, AtomicInteger>()
   private val activeDownloads = AtomicInteger(0)

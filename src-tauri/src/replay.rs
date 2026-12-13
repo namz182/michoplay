@@ -229,15 +229,6 @@ pub(crate) fn initialize(app: &AppHandle, directory: &Path) -> Result<(), String
             }
         }
     });
-    // This is independent of the WebView and remains active during Android background playback.
-    let handle = app.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(500));
-        let state = handle.state::<AppState>();
-        if let Ok(mut core) = state.0.lock() {
-            core.snapshot();
-        };
-    });
     Ok(())
 }
 

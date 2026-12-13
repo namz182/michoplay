@@ -1,3 +1,4 @@
+import { LibraryOutbox, acknowledgeEvents, reconcileLibrary, songIdentity, type LibraryMutation } from "../lib/account-sync";
 import { sourceId, pageSourceId, readCollectionUsage, compareCollectionUsage } from "./playbackSource";
 import { loadLaunchView } from "./launchView";
 import { samePlayerSnapshot } from "./playerSnapshot";
@@ -77,9 +78,9 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import { isKnownArtist, shareLinks, sharedLinkFromUrl, type SharedLinkReference } from "../lib/share-links";
-import { backend, backendRequest, BackendError, apiToken, type BackendSettings, type BackendUser, type ListeningEvent } from "../lib/backend";
-import { authCallbackFromUrl, beginGoogleSignIn, clearBackendSession, deviceNameAndPlatform, exchangeGoogleCode, saveBackendUser, savedBackendUser, takePkceVerifier } from "../lib/auth";
-import { saveStoredData, stored } from "../lib/storage";
+import { backend, backendRequest, BackendError, apiToken, type BackendSettings, type BackendUser, type ListeningEvent, type CloudPlaylist } from "../lib/backend";
+import { authCallbackFromUrl, beginGoogleSignIn, clearBackendSession, deviceNameAndPlatform, exchangeGoogleCode, saveBackendUser, savedBackendUser, takePkceVerifier, finishPkceFlow } from "../lib/auth";
+import { saveStoredData, stored, flushStoredData } from "../lib/storage";
 import type {
   PlayerSnapshot,
   Track,
@@ -204,6 +205,8 @@ function googleSignInExchangeError(error: unknown): string {
   return error instanceof Error ? error.message : "MichoPlay couldn’t finish connecting your account. Try again.";
 }
 
+const libraryOutbox = new LibraryOutbox({ read: stored, write: saveStoredData, flush: flushStoredData });
+
 export default function App({ initialTracks, cachedTracksRequest }: {
   initialTracks: Track[];
   cachedTracksRequest: Promise<Track[]>;
@@ -314,17 +317,25 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   );
   const [privateSessionActive, setPrivateSessionActive] = useState(false);
   const [backendUser, setBackendUser] = useState<BackendUser | null>(savedBackendUser);
-  const [backendSettings, setBackendSettings] = useState<BackendSettings | null>(() => stored("backend-settings", null));
+  const [backendSettings, setBackendSettings] = useState<BackendSettings | null>(() => { const user = savedBackendUser(); return user ? stored(`backend-settings-${user.id}`, null) : null; });
   const [backendLastSyncedAt, setBackendLastSyncedAt] = useState<string | null>(() => {
     const user = savedBackendUser();
     return user ? stored<string | null>(`backend-last-synced-${user.id}`, null) : null;
   });
   const [backendSyncBusy, setBackendSyncBusy] = useState(false);
+  const [backendSyncError, setBackendSyncError] = useState("");
+  const [syncIssuesOpen, setSyncIssuesOpen] = useState(false);
+  const [, setSyncQueueVersion] = useState(0);
   const [cloudFavoriteIds, setCloudFavoriteIds] = useState<Record<string, string>>(() => stored("cloud-favorite-ids", {}));
   const [cloudPlaylistSync, setCloudPlaylistSync] = useState<Record<string, { revision: number; entries: Record<string, string> }>>(() => stored("cloud-playlist-sync", {}));
   const [cloudFavorites, setCloudFavorites] = useState<CloudSongRow[]>(() => stored("cloud-favorites", []));
   const [cloudPlaylists, setCloudPlaylists] = useState<Awaited<ReturnType<typeof backend.playlists>>>(() => stored("cloud-playlists", []));
   const cloudPlaylistSyncRef = useRef(cloudPlaylistSync);
+  const accountPullVersion = useRef(0);
+  const accountSessionRef = useRef<string | null>(backendUser?.id ?? null);
+  const syncStateRef = useRef({ tracks, playlists, favorites, listeningHistory, cloudFavoriteIds, cloudPlaylistSync, backendSettings });
+  syncStateRef.current = { tracks, playlists, favorites, listeningHistory, cloudFavoriteIds, cloudPlaylistSync, backendSettings };
+
   const [backendAuthBusy, setBackendAuthBusy] = useState(false);
   const [backendAuthError, setBackendAuthError] = useState("");
   const [sharedPreview, setSharedPreview] = useState<SharedPreviewState | null>(null);
@@ -573,7 +584,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const downloadNavRef = useRef<HTMLButtonElement>(null);
   const downloadFeedbackVersion = useRef(0);
   const lastStartedTrack = useRef<number | null>(null);
-  const listeningSessionRef = useRef<{ trackId: number; title: string; artist: string; startedAt: number; durationMs: number; heardMs: number; lastPositionMs: number; source: string | null } | null>(null);
+
   const playbackRestoreStarted = useRef(false);
   const playbackRestoreComplete = useRef(false);
   const lastPlaybackSaveAt = useRef(0);
@@ -1201,9 +1212,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     let freshLibraryLoaded = false;
     setStartupPhase("Loading saved songs…");
     void cachedTracksRequest
-      .then((cached) => {
+      .then(async (cached) => {
         if (!active) return;
         if (!freshLibraryLoaded && cached.length) setTracks(cached);
+        try { setPlayer(await api.state()); } catch { /* player state is best-effort on startup */ }
         setStartupLoading(false);
       })
       .catch(() => {
@@ -1242,18 +1254,14 @@ export default function App({ initialTracks, cachedTracksRequest }: {
               ],
         );
         try {
-          setStartupPhase("Scanning music and artwork…");
-          setScanning(true);
           const scanned = await api.refresh(nextRoots);
           if (!active) return;
           freshLibraryLoaded = true;
           setTracks(scanned);
-          setPlayer(await api.state());
           setYoutubeFolderScanned(true);
         } catch (error) {
           if (active) setMessage(String(error));
         } finally {
-          if (active) setScanning(false);
           if (active) setStartupLoading(false);
         }
       })
@@ -1763,8 +1771,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     let active = true;
     let unlisten: (() => void) | undefined;
     const handleUrl = (url: string) => {
-      const code = authCallbackFromUrl(url);
-      if (code) void completeBackendSignIn(code);
+      const callback = authCallbackFromUrl(url);
+      if (callback) void completeBackendSignIn(callback.code, callback.flowId);
       else {
         const share = sharedLinkFromUrl(url);
         if (share) {
@@ -1790,10 +1798,26 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       }).catch(() => {});
       void getCurrentDeepLinks().then((urls) => urls?.forEach(handleUrl)).catch(() => {});
     }
-    if (apiToken()) {
+    const expireSession = () => {
+      if (!apiToken()) return;
+      activateAccountLibrary(null);
+      void clearBackendSession().catch(() => undefined);
+      setBackendUser(null); setBackendSettings(null); setBackendLastSyncedAt(null);
+      showToast("Your MichoPlay session expired. Sign in again to sync your saved changes.");
+    };
+    window.addEventListener("michoplay-session-expired", expireSession);
+    const initialSessionToken = apiToken();
+    if (initialSessionToken) {
       setBackendAuthBusy(true);
       void backend.user().then(async (user) => {
-        if (!active) return;
+        if (!active || apiToken() !== initialSessionToken) return;
+        activateAccountLibrary(user);
+        const legacyEvents = stored<ListeningEvent[]>("pending-listening-events", []);
+        if (legacyEvents.length) {
+          const key = `account-${user.id}-listening-outbox`;
+          saveStoredData(key, JSON.stringify([...stored<ListeningEvent[]>(key, []), ...legacyEvents]));
+          saveStoredData("pending-listening-events", "[]");
+        }
         setBackendUser(user);
         setBackendLastSyncedAt(stored(`backend-last-synced-${user.id}`, null));
         saveBackendUser(user);
@@ -1801,15 +1825,19 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           backend.settings(),
           backend.registerDevice(deviceNameAndPlatform()),
         ]);
-        if (!active) return;
+        if (!active || apiToken() !== initialSessionToken) return;
         setBackendSettings(settings);
+        syncStateRef.current.backendSettings = settings;
         saveStoredData("backend-settings", JSON.stringify(settings));
-        await syncBackendLibrary(user, settings);
+        saveStoredData(`backend-settings-${user.id}`, JSON.stringify(settings));
+        const aligned = await alignBackendTimezone(user, settings);
+        await syncBackendLibrary(user, aligned);
         void flushListeningEvents();
       }).catch((error) => {
-        if (!active) return;
+        if (!active || apiToken() !== initialSessionToken) return;
         if (error instanceof BackendError && error.status === 401) {
-          clearBackendSession();
+          void clearBackendSession().catch(() => undefined);
+          activateAccountLibrary(null);
           setBackendUser(null);
           setBackendSettings(null);
           setCloudFavoriteIds({});
@@ -1824,7 +1852,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         if (active) setBackendAuthBusy(false);
       });
     }
-    return () => { active = false; unlisten?.(); };
+    return () => { active = false; unlisten?.(); window.removeEventListener("michoplay-session-expired", expireSession); };
   }, []);
   useEffect(() => {
     saveStoredData("recent-searches", JSON.stringify(recentSearches));
@@ -1848,33 +1876,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [searchOpen]);
-  useEffect(() => {
-    const track = tracks.find((item) => item.id === player.currentTrackId);
-    const current = listeningSessionRef.current;
-    const sameSession = current && track && current.trackId === track.id && current.source === playbackSource;
-    if (current && (!sameSession || !player.isPlaying || privateSessionActive)) {
-      recordListeningSession(current);
-      listeningSessionRef.current = null;
-    }
-    if (!track || !player.isPlaying || privateSessionActive) return;
-    const session = listeningSessionRef.current;
-    if (!session || session.trackId !== track.id || session.source !== playbackSource) {
-      listeningSessionRef.current = {
-        trackId: track.id,
-        title: track.title,
-        artist: track.artist,
-        startedAt: Date.now(),
-        durationMs: player.durationMs || track.durationMs,
-        heardMs: 0,
-        lastPositionMs: player.positionMs,
-        source: playbackSource,
-      };
-      return;
-    }
-    const advanced = player.positionMs - session.lastPositionMs;
-    if (advanced > 0 && advanced <= 3500) session.heardMs += advanced;
-    session.lastPositionMs = player.positionMs;
-  }, [player.currentTrackId, player.positionMs, player.isPlaying, player.durationMs, playbackSource, tracks, privateSessionActive]);
   useEffect(() => {
     const trackId = player.currentTrackId;
     if (trackId === null) {
@@ -3025,10 +3026,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       message: `“${playlist.name}” and its song list will be removed. Your music files will stay untouched.`,
       label: "Delete playlist",
       confirm: () => {
-        const remote = cloudPlaylistSync[playlist.id];
-        if (remote && backendUser && backendSettings?.cloud_sync_enabled && backendSettings.playlist_sync_enabled) {
-          void backend.deletePlaylist(playlist.id, remote.revision).then(() => saveCloudPlaylistSync(playlist.id, null)).catch((error) => showToast(error instanceof Error ? error.message : "Playlist deletion didn’t sync."));
-        }
+        void queueLibraryChange({ kind: "playlist-delete", playlistId: playlist.id });
         setPlaylists((prior) => prior.filter((item) => item.id !== playlist.id));
         navigate({ section: "Playlists" });
         setConfirmation(null);
@@ -3075,23 +3073,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           showToast("This cloud playlist is unavailable. Sync your library and try again.");
           return false;
         }
-        try {
-          await backend.removePlaylistSong(playlist.id, song.id, cloudPlaylist.revision);
-          const updated = cloudPlaylists.map((item) => item.id === playlist.id
-            ? { ...item, revision: item.revision + 1, songs: item.songs.filter((entry) => entry.id !== song.id) }
-            : item,
-          );
-          setCloudPlaylists(updated);
-          saveStoredData("cloud-playlists", JSON.stringify(updated));
-          const remote = cloudPlaylistSyncRef.current[playlist.id];
-          saveCloudPlaylistSync(playlist.id, { revision: cloudPlaylist.revision + 1, entries: remote?.entries ?? {} });
-          showToast(`Removed “${song.title}” from “${playlist.name}”.`);
-          return true;
-        } catch (error) {
-          console.warn("Cloud playlist song removal failed.", error);
-          showToast("Couldn’t remove this song from the playlist. Sync and try again.");
-          return false;
-        }
+        await queueLibraryChange({ kind: "song-delete", playlistId: playlist.id, entryId: song.id, song: { title: song.title, artist: song.artist } });
+        if (accountSessionRef.current !== backendUser.id) return false;
+        const updated = cloudPlaylists.map((item) => item.id === playlist.id ? { ...item, songs: item.songs.filter((entry) => entry.id !== song.id) } : item);
+        setCloudPlaylists(updated); saveStoredData("cloud-playlists", JSON.stringify(updated));
+        return true;
       },
     });
   }
@@ -3107,24 +3093,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     setFavorites((prior) => prior.includes(id) ? prior.filter((item) => item !== id) : [...prior, id]);
     const track = tracks.find((item) => item.id === id);
     if (!track || !backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
-    if (adding) {
-      if (!isKnownArtist(track.artist)) return;
-      void backend.addFavorite({ title: track.title, artist: track.artist || "Unknown artist", ...(discovery ? { source_url: discovery.url, image_url: discovery.artwork, spotify_url: discovery.spotify_url } : {}) }).then((favorite) => {
-        const next = { ...cloudFavoriteIds, [String(id)]: favorite.id };
-        setCloudFavoriteIds(next);
-        saveStoredData("cloud-favorite-ids", JSON.stringify(next));
-      }).catch((error) => showToast(error instanceof Error ? error.message : "Favorite didn’t sync."));
-    } else {
-      const remoteId = cloudFavoriteIds[String(id)];
-      if (!remoteId) return;
-      void backend.removeFavorite(remoteId).then(() => {
-        const next = { ...cloudFavoriteIds };
-        delete next[String(id)];
-        setCloudFavoriteIds(next);
-        saveStoredData("cloud-favorite-ids", JSON.stringify(next));
-      }).catch((error) => showToast(error instanceof Error ? error.message : "Favorite removal didn’t sync."));
-    }
+    if (!isKnownArtist(track.artist)) return;
+    void queueLibraryChange({ kind: "favorite", saved: adding, song: { title: track.title, artist: track.artist, ...(discovery ? { source_url: discovery.url, image_url: discovery.artwork, spotify_url: discovery.spotify_url } : {}) } });
   }
+
   function hideTrack(track: Track) {
     setHiddenTrackIds((prior) =>
       prior.includes(track.id) ? prior : [...prior, track.id],
@@ -3592,6 +3564,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     });
     return cloudSongs;
   }, [cloudVirtualTracks, visibleCloudOnlySongs]);
+  const activeCloudMenuSong = menu ? cloudSongsByTrackId.get(menu.track.id) : undefined;
   const mergedVisibleTracks = useMemo(() => {
     const titleOrder = (left: Track, right: Track) => left.title.localeCompare(right.title, undefined, { numeric: true, sensitivity: "base" });
     return [...sortedVisibleTracks, ...cloudVirtualTracks].sort((left, right) => {
@@ -4050,6 +4023,41 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       showToast(friendlyMessage);
     }).finally(() => setBackendAuthBusy(false));
   }
+  function markBackendSynced(userId: string) {
+    const syncedAt = new Date().toISOString();
+    setBackendLastSyncedAt(syncedAt); setBackendSyncError("");
+    saveStoredData(`backend-last-synced-${userId}`, JSON.stringify(syncedAt));
+  }
+  async function alignBackendTimezone(user: BackendUser, settings: BackendSettings) {
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Lusaka";
+    if (!detected || settings.timezone === detected) return settings;
+    try {
+      const updated = await backend.updateSettings({ timezone: detected });
+      setBackendSettings(updated);
+      syncStateRef.current.backendSettings = updated;
+      saveStoredData("backend-settings", JSON.stringify(updated));
+      saveStoredData(`backend-settings-${user.id}`, JSON.stringify(updated));
+      return updated;
+    } catch {
+      return settings;
+    }
+  }
+  const latestListeningFlush = useRef(flushListeningEvents);
+  latestListeningFlush.current = flushListeningEvents;
+  useEffect(() => {
+    if (!isTauri()) return;
+    const source = playbackSource ?? "";
+    const playbackSourceKind = source.includes("favorites") ? "favorites" : source.includes("playlist") ? "playlist" : source.includes("discovery") ? "discovery" : source.includes("queue") ? "queue" : "library";
+    const enabled = backendUser && backendSettings?.listening_history_enabled && backendSettings.analytics_sync_enabled && !privateSessionActive;
+    void api.listeningSetContext(enabled ? { ownerId: backendUser.id, deviceId: deviceNameAndPlatform().id, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", playbackSource: playbackSourceKind, playlistId: playbackSourceKind === "playlist" ? source.split(":").at(-1) ?? null : null } : null)
+      .catch(() => setBackendSyncError("Listening history could not be saved. Check device storage and try again."));
+  }, [backendUser?.id, backendSettings?.listening_history_enabled, backendSettings?.analytics_sync_enabled, privateSessionActive, playbackSource]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true; let stop: (() => void) | undefined;
+    void listen("cloud-listening-updated", () => { void latestListeningFlush.current(); }).then((dispose) => { if (active) stop = dispose; else dispose(); });
+    return () => { active = false; stop?.(); };
+  }, []);
   async function openAccountDashboard() {
     if (!backendUser) {
       signInToBackend();
@@ -4073,7 +4081,12 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     try {
       await latestYoutubeLibrarySync.current();
       await syncBackendLibrary(backendUser, backendSettings);
-      await flushListeningEvents();
+      await flushListeningEvents(true);
+      if (backendUser.id !== accountSessionRef.current) return;
+      if (libraryOutbox.pending(backendUser.id).length || libraryOutbox.rejected(backendUser.id).length) {
+        showToast("Some changes still need attention. Open Sync issues to review them."); return;
+      }
+      markBackendSynced(backendUser.id);
       showToast("MichoPlay is synced.");
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Couldn’t sync your MichoPlay account.");
@@ -4082,60 +4095,104 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       setBackendSyncBusy(false);
     }
   }
-  async function flushListeningEvents() {
-    if (listeningFlushInFlight.current || !backendUser || !backendSettings?.listening_history_enabled || !backendSettings.analytics_sync_enabled) return;
-    listeningFlushInFlight.current = true;
+  function activateAccountLibrary(user: BackendUser | null) {
+    if (isTauri()) void api.listeningSetContext(null).catch(() => undefined);
+    const previous = accountSessionRef.current;
+    if (previous === (user?.id ?? null)) return;
+    const current = syncStateRef.current;
+    saveStoredData(`account-library-${previous ?? "guest"}`, JSON.stringify({ playlists: current.playlists, favorites: current.favorites, listeningHistory: current.listeningHistory, cloudFavoriteIds: current.cloudFavoriteIds, cloudPlaylistSync: current.cloudPlaylistSync }));
+    const library = stored<{ playlists: Playlist[]; favorites: number[]; listeningHistory: ListeningRecord[]; cloudFavoriteIds: typeof cloudFavoriteIds; cloudPlaylistSync: typeof cloudPlaylistSync }>(`account-library-${user?.id ?? "guest"}`, { playlists: [], favorites: [], listeningHistory: [], cloudFavoriteIds: {}, cloudPlaylistSync: {} });
+    accountSessionRef.current = user?.id ?? null;
+    setPlaylists(library.playlists); setFavorites(library.favorites); setListeningHistory(library.listeningHistory);
+    setCloudPlaylists([]); setCloudFavorites([]); setCloudFavoriteIds(library.cloudFavoriteIds ?? {}); setCloudPlaylistSync(library.cloudPlaylistSync ?? {}); cloudPlaylistSyncRef.current = library.cloudPlaylistSync ?? {};
+    syncStateRef.current = { ...current, ...library, cloudFavoriteIds: library.cloudFavoriteIds ?? {}, cloudPlaylistSync: library.cloudPlaylistSync ?? {}, backendSettings: null };
+    setBackendSettings(null);
+    for (const [key, value] of Object.entries({ playlists: library.playlists, favorites: library.favorites, "listening-history": library.listeningHistory, "cloud-playlists": [], "cloud-favorites": [], "cloud-favorite-ids": library.cloudFavoriteIds ?? {}, "cloud-playlist-sync": library.cloudPlaylistSync ?? {} })) saveStoredData(key, JSON.stringify(value));
+  }
+  function queueLibraryChange(change: LibraryMutation) { return queueLibraryChanges([change]); }
+  async function queueLibraryChanges(changes: LibraryMutation[]) {
+    const userId = accountSessionRef.current;
+    const settings = syncStateRef.current.backendSettings;
+    if (!userId || !settings?.cloud_sync_enabled || !settings.playlist_sync_enabled) return;
+    accountPullVersion.current += 1;
+    for (const change of changes) libraryOutbox.enqueue(userId, change);
+    setSyncQueueVersion((value) => value + 1);
+    if (libraryOutbox.rejected(userId).length) setBackendSyncError("Some changes need your attention. Open Sync issues to review them.");
+    const token = apiToken();
     try {
-      let pending = stored<ListeningEvent[]>("pending-listening-events", []);
-      while (pending.length) {
-        const batch = pending.slice(0, 100);
-        await backend.listeningEvents(batch);
-        const sent = new Set(batch.map((event) => event.id));
-        pending = pending.filter((event) => !sent.has(event.id));
-        saveStoredData("pending-listening-events", JSON.stringify(pending));
+      await libraryOutbox.flush(userId, (path, options) => backendRequest(path, { ...options, token }), () => accountSessionRef.current === userId && apiToken() === token && Boolean(syncStateRef.current.backendSettings?.cloud_sync_enabled && syncStateRef.current.backendSettings.playlist_sync_enabled));
+      if (accountSessionRef.current === userId && apiToken() === token) {
+        const user = savedBackendUser();
+        if (user?.id === userId) await latestAccountSync.current(user, settings);
       }
-    } catch {
-      // Keep the outbox on this device and retry after the next connection or sign-in.
-    } finally {
-      listeningFlushInFlight.current = false;
+    } catch { setBackendSyncError("Saved changes are waiting to sync."); showToast("Saved on this device. We’ll retry syncing when you’re connected."); }
+    finally { setSyncQueueVersion((value) => value + 1); }
+  }
+  function retrySyncIssue(id: string, change: LibraryMutation) {
+    const userId = accountSessionRef.current;
+    if (!userId) return;
+    const requeued = libraryOutbox.retry(userId, id, change);
+    setSyncQueueVersion((value) => value + 1);
+    if (requeued) void queueLibraryChanges([]);
+  }
+  function dismissSyncIssue(id: string) {
+    const userId = accountSessionRef.current;
+    if (!userId) return;
+    libraryOutbox.dismiss(userId, id);
+    setSyncQueueVersion((value) => value + 1);
+  }
+  function describeSyncIssue(change: LibraryMutation) {
+    switch (change.kind) {
+      case "favorite": return `${change.saved ? "Save" : "Remove"} favorite — ${change.song.title} by ${change.song.artist}`;
+      case "playlist-save": return `Rename playlist to “${change.name}”`;
+      case "playlist-delete": return "Delete playlist";
+      case "song-add": return `Add “${change.song.title}” by ${change.song.artist} to playlist`;
+      case "song-delete": return `Remove “${change.song.title}” by ${change.song.artist} from playlist`;
     }
   }
-  function enqueueListeningEvent(event: ListeningEvent) {
-    const pending = stored<ListeningEvent[]>("pending-listening-events", []);
-    saveStoredData("pending-listening-events", JSON.stringify([...pending, event].slice(-500)));
-    void flushListeningEvents();
+  async function flushListeningEvents(strict = false) {
+    const userId = accountSessionRef.current;
+    const settings = syncStateRef.current.backendSettings;
+    if (listeningFlushInFlight.current) { if (strict) throw new Error("Listening history is still syncing. Please try again shortly."); return; }
+    if (!userId || !settings?.listening_history_enabled || !settings.analytics_sync_enabled) return;
+    if (!apiToken()) { if (strict) throw new Error("Unlock your account to sync listening history."); return; }
+    const key = `account-${userId}-listening-outbox`;
+    const token = apiToken();
+    listeningFlushInFlight.current = true;
+    try {
+      while (accountSessionRef.current === userId && apiToken() === token && syncStateRef.current.backendSettings?.listening_history_enabled && syncStateRef.current.backendSettings.analytics_sync_enabled) {
+        const native = isTauri() ? await api.listeningPending(userId) : [];
+        const nativeEvents: ListeningEvent[] = native.filter((event) => event.ownerId === userId).map((event) => ({
+          id: event.id, title: event.title, artist: event.artist, started_at: new Date(event.startedAtMs).toISOString(), ended_at: new Date(event.endedAtMs).toISOString(),
+          listened_ms: event.listenedMs, duration_ms: event.durationMs, completed: event.listenedMs >= event.durationMs * .9, skipped: event.listenedMs < Math.min(30000, event.durationMs * .5), repeated: event.repeated,
+          playback_source: event.playbackSource, timezone: event.timezone, device_id: event.deviceId, playlist_id: event.playlistId,
+        }));
+        const batch = [...nativeEvents, ...stored<ListeningEvent[]>(key, [])].slice(0, 100);
+        if (!batch.length) break;
+        await flushStoredData();
+        const response = await backendRequest<{ data: { acknowledged_ids?: string[]; rejected?: { id: string }[]; received: number } }>("/listening/events/batch", { method: "POST", token, body: { events: batch } });
+        const acknowledged = [...(response.data.acknowledged_ids ?? (response.data.received === batch.length ? batch.map((event) => event.id) : [])), ...(response.data.rejected ?? []).map((event) => event.id)];
+        if (!acknowledged.length) break;
+        saveStoredData(key, JSON.stringify(acknowledgeEvents(stored<ListeningEvent[]>(key, []), acknowledged)));
+        await flushStoredData();
+        if (isTauri()) await api.listeningAcknowledge(userId, acknowledged.filter((id) => native.some((event) => event.id === id)));
+      }
+    } catch (error) {
+      if (strict) throw error;
+      setBackendSyncError("Listening history has saved changes waiting to sync.");
+    }
+    finally { listeningFlushInFlight.current = false; }
   }
-  function recordListeningSession(session: NonNullable<typeof listeningSessionRef.current>) {
-    const durationMs = Math.max(1, session.durationMs);
-    const listenedMs = Math.min(durationMs, Math.max(0, Math.round(session.heardMs)));
-    if (listenedMs < 1000 || privateSessionActive || !backendSettings?.listening_history_enabled || !backendSettings.analytics_sync_enabled) return;
-    const now = Date.now();
-    const source = session.source ?? "";
-    const playbackSource: ListeningEvent["playback_source"] = source.includes("favorites") ? "favorites"
-      : source.includes("playlist") ? "playlist"
-        : source.includes("discovery") ? "discovery"
-          : source.includes("queue") ? "queue" : "library";
-    enqueueListeningEvent({
-      id: crypto.randomUUID(),
-      title: session.title,
-      artist: session.artist || "Unknown artist",
-      started_at: new Date(session.startedAt).toISOString(),
-      ended_at: new Date(Math.max(now, session.startedAt + 1)).toISOString(),
-      listened_ms: listenedMs,
-      duration_ms: durationMs,
-      completed: listenedMs >= durationMs * 0.9,
-      skipped: listenedMs < Math.min(30_000, durationMs * 0.5),
-      repeated: false,
-      playback_source: playbackSource,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-      device_id: deviceNameAndPlatform().id,
-      private_session: false,
-    });
-  }
-  async function completeBackendSignIn(code: string) {
+  async function completeBackendSignIn(code: string, flowId: string | null) {
     if (oauthCodesHandled.current.has(code)) return;
     oauthCodesHandled.current.add(code);
-    const verifier = takePkceVerifier();
+    let verifier: string | null;
+    try { verifier = takePkceVerifier(flowId); }
+    catch {
+      const message = "Your sign-in session could not be opened securely. Please try again.";
+      setBackendAuthError(message); setBackendAuthBusy(false); showToast(message);
+      return;
+    }
     if (!verifier) {
       const message = "This sign-in expired. Start again from your profile menu.";
       setBackendAuthError(message);
@@ -4147,6 +4204,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     setBackendAuthBusy(true);
     try {
       const user = await exchangeGoogleCode(code, verifier, deviceNameAndPlatform().name);
+      await finishPkceFlow(flowId);
+      activateAccountLibrary(user);
       setBackendUser(user);
       setBackendLastSyncedAt(stored(`backend-last-synced-${user.id}`, null));
       setBackendAuthError("");
@@ -4155,8 +4214,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         backend.registerDevice(deviceNameAndPlatform()),
       ]);
       setBackendSettings(settings);
+        syncStateRef.current.backendSettings = settings;
       saveStoredData("backend-settings", JSON.stringify(settings));
-      await syncBackendLibrary(user, settings);
+        saveStoredData(`backend-settings-${user.id}`, JSON.stringify(settings));
+      const aligned = await alignBackendTimezone(user, settings);
+      await syncBackendLibrary(user, aligned);
       void flushListeningEvents();
       showToast(`Signed in as ${user.name}.`);
     } catch (error) {
@@ -4167,16 +4229,22 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       setBackendAuthBusy(false);
     }
   }
-  async function syncBackendLibrary(user: BackendUser, settings: BackendSettings, localTracks: Track[] = tracks) {
+  async function syncBackendLibrary(user: BackendUser, settings: BackendSettings, localTracks: Track[] = syncStateRef.current.tracks) {
+    const token = apiToken();
+    const active = () => accountSessionRef.current === user.id && apiToken() === token;
+    if (!active()) return;
     if (settings.cloud_sync_enabled && settings.playlist_sync_enabled) {
+    const local = syncStateRef.current;
+    const localPlaylistsForMerge = stored<{ playlists: Playlist[]; favorites: number[] } | null>("account-library-guest", null);
     const marker = `backend-initial-sync-${user.id}`;
     if (!stored(marker, false)) {
       const pendingKey = `backend-guest-merge-${user.id}`;
       let mutations = stored<Record<string, unknown>[] | null>(pendingKey, null);
       if (!mutations) {
-        const localPlaylists = playlists.filter((playlist) => playlist.name.trim().toLocaleLowerCase() !== "youtube");
-        const hasLocalData = localPlaylists.length > 0 || favorites.length > 0;
-        const merge = hasLocalData && window.confirm(`Sync this device’s ${localPlaylists.length} playlists and ${favorites.length} favorite songs to ${user.name}’s account?`);
+        const localPlaylists = (localPlaylistsForMerge?.playlists ?? local.playlists).filter((playlist) => playlist.name.trim().toLocaleLowerCase() !== "youtube");
+        const mergeFavorites = localPlaylistsForMerge?.favorites ?? local.favorites;
+        const hasLocalData = localPlaylists.length > 0 || mergeFavorites.length > 0;
+        const merge = hasLocalData && window.confirm(`Sync this device’s ${localPlaylists.length} playlists and ${mergeFavorites.length} favorite songs to ${user.name}’s account?`);
         if (merge) {
           mutations = [];
           for (const playlist of localPlaylists) {
@@ -4188,7 +4256,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
               mutations!.push({ mutation_id: crypto.randomUUID(), entity_type: "playlist_song", entity_id: crypto.randomUUID(), operation: "upsert", base_revision: 0, payload: { playlist_id: playlistId, title: track.title, artist: track.artist, position } });
             });
           }
-          for (const trackId of favorites) {
+          for (const trackId of mergeFavorites) {
             const track = localTracks.find((item) => item.id === trackId);
             if (track && isKnownArtist(track.artist)) mutations.push({ mutation_id: crypto.randomUUID(), entity_type: "favorite", entity_id: crypto.randomUUID(), operation: "upsert", base_revision: 0, payload: { title: track.title, artist: track.artist } });
           }
@@ -4199,57 +4267,42 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       }
       if (mutations.length && apiToken()) {
         for (let offset = 0; offset < mutations.length; offset += 100) {
-          await backendRequest("/sync/merge-guest", { method: "POST", body: { confirmed: true, mutations: mutations.slice(offset, offset + 100) } });
+          if (!active()) return;
+          const result = await backendRequest<{ data: { sync: { results: { status: string }[] } } }>("/sync/merge-guest", { method: "POST", token, body: { confirmed: true, mutations: mutations.slice(offset, offset + 100) } });
+          if (result.data.sync.results.some((item) => item.status === "conflict")) throw new Error("Some device playlists changed in the cloud. Sync again after reviewing your library.");
         }
       }
       saveStoredData(pendingKey, "null");
       saveStoredData(marker, JSON.stringify(true));
     }
 
-    const [remotePlaylists, remoteFavorites] = await Promise.all([backend.playlists(), backend.favorites()]);
-    setCloudPlaylists(remotePlaylists);
-    setCloudFavorites(remoteFavorites);
-    saveStoredData("cloud-playlists", JSON.stringify(remotePlaylists));
-    saveStoredData("cloud-favorites", JSON.stringify(remoteFavorites));
-    const identity = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-    const localTrackFor = (title: string, artist: string) => localTracks.find((track) => identity(track.title) === identity(title) && identity(track.artist) === identity(artist));
-    const nextFavoriteIds = { ...cloudFavoriteIds };
-    const favoriteTrackIds: number[] = [];
-    remoteFavorites.forEach((favorite) => {
-      if (!isKnownArtist(favorite.artist)) return;
-      const track = localTrackFor(favorite.title, favorite.artist);
-      if (!track) return;
-      favoriteTrackIds.push(track.id);
-      nextFavoriteIds[String(track.id)] = favorite.id;
-    });
-    setCloudFavoriteIds(nextFavoriteIds);
-    saveStoredData("cloud-favorite-ids", JSON.stringify(nextFavoriteIds));
-    setFavorites((current) => [...new Set([...current, ...favoriteTrackIds])]);
-
-    const nextCloudPlaylistSync = { ...cloudPlaylistSync };
-    const mappedPlaylists = remotePlaylists.map((playlist) => {
+    const libraryActive = () => active() && Boolean(syncStateRef.current.backendSettings?.cloud_sync_enabled && syncStateRef.current.backendSettings.playlist_sync_enabled);
+    await libraryOutbox.flush(user.id, (path, options) => backendRequest(path, { ...options, token }), libraryActive);
+    if (!libraryActive()) return;
+    const pullVersion = ++accountPullVersion.current;
+    const [playlistResponse, favoriteResponse] = await Promise.all([
+      backendRequest<{ data: CloudPlaylist[] }>("/playlists", { token }),
+      backendRequest<{ data: Awaited<ReturnType<typeof backend.favorites>> }>("/favorites", { token }),
+    ]);
+    if (!libraryActive() || pullVersion !== accountPullVersion.current || libraryOutbox.pending(user.id).length) return;
+    const remotePlaylists = playlistResponse.data;
+    const remoteFavorites = favoriteResponse.data;
+    const latest = syncStateRef.current;
+    const reconciled = reconcileLibrary(localTracks, latest.playlists, latest.favorites, { playlists: latest.cloudPlaylistSync, favorites: latest.cloudFavoriteIds }, remotePlaylists, remoteFavorites);
+    const byIdentity = new Map(localTracks.map((track) => [songIdentity(track), track.id]));
+    const nextFavoriteIds: Record<string, string> = {};
+    for (const song of remoteFavorites) { const id = byIdentity.get(songIdentity(song)); if (id !== undefined) nextFavoriteIds[id] = song.id; }
+    const nextCloudPlaylistSync: typeof cloudPlaylistSync = {};
+    for (const playlist of remotePlaylists) {
       const entries: Record<string, string> = {};
-      const trackIds = playlist.songs.flatMap((song) => {
-        if (!isKnownArtist(song.artist)) return [];
-        const track = localTrackFor(song.title, song.artist);
-        if (!track) return [];
-        entries[String(track.id)] = song.id;
-        return [track.id];
-      });
+      for (const song of playlist.songs) { const id = byIdentity.get(songIdentity(song)); if (id !== undefined) entries[id] = song.id; }
       nextCloudPlaylistSync[playlist.id] = { revision: playlist.revision, entries };
-      return { id: playlist.id, name: playlist.name, trackIds };
-    });
+    }
+    setCloudPlaylists(remotePlaylists); setCloudFavorites(remoteFavorites); setCloudFavoriteIds(nextFavoriteIds);
+    setFavorites(reconciled.favorites); setPlaylists(reconciled.playlists); setCloudPlaylistSync(nextCloudPlaylistSync);
     cloudPlaylistSyncRef.current = nextCloudPlaylistSync;
-    setCloudPlaylistSync(nextCloudPlaylistSync);
-    saveStoredData("cloud-playlist-sync", JSON.stringify(nextCloudPlaylistSync));
-    setPlaylists((current) => {
-      const merged = new Map(current.map((playlist) => [playlist.id, playlist]));
-      for (const playlist of mappedPlaylists) {
-        const existing = merged.get(playlist.id);
-        merged.set(playlist.id, existing ? { ...existing, name: playlist.name, trackIds: [...new Set([...existing.trackIds, ...playlist.trackIds])] } : playlist);
-      }
-      return [...merged.values()];
-    });
+    syncStateRef.current = { ...latest, ...reconciled, cloudFavoriteIds: nextFavoriteIds, cloudPlaylistSync: nextCloudPlaylistSync };
+    for (const [key, value] of Object.entries({ "cloud-playlists": remotePlaylists, "cloud-favorites": remoteFavorites, "cloud-favorite-ids": nextFavoriteIds, "cloud-playlist-sync": nextCloudPlaylistSync })) saveStoredData(key, JSON.stringify(value));
     }
     else {
       setCloudPlaylists([]);
@@ -4263,9 +4316,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         const historyByTrack = new Map<number, ListeningRecord>();
         let cursor: string | null = null;
         for (let pageNumber = 0; pageNumber < 20; pageNumber += 1) {
-          const page = await backend.listeningHistory(cursor);
+          const page: { data: import("../lib/backend").RemoteListeningEvent[]; next_cursor: string | null } = await backendRequest(`/listening/history${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { token });
+          if (!active()) return;
           for (const event of page.data) {
-            const track = tracks.find((item) => identity(item.title) === identity(event.title) && identity(item.artist) === identity(event.artist));
+            const track = localTracks.find((item) => identity(item.title) === identity(event.title) && identity(item.artist) === identity(event.artist));
             if (!track) continue;
             const time = new Date(event.started_at).getTime();
             const existing = historyByTrack.get(track.id);
@@ -4295,14 +4349,12 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             return [...merged.values()].sort((a, b) => b.lastPlayedAt - a.lastPlayedAt).slice(0, 500);
           });
         }
-      } catch {
-        // Account playback history remains local when its cloud endpoint is unavailable.
-      }
+      } catch { throw new Error("Cloud listening history could not be refreshed. Your local history is safe; try syncing again."); }
     }
-    const syncedAt = new Date().toISOString();
-    setBackendLastSyncedAt(syncedAt);
-    saveStoredData(`backend-last-synced-${user.id}`, JSON.stringify(syncedAt));
+    if (!active()) return;
   }
+  const latestAccountSync = useRef(syncBackendLibrary);
+  latestAccountSync.current = syncBackendLibrary;
   useEffect(() => {
     if (!backendUser || !backendSettings || (!backendSettings.cloud_sync_enabled && !backendSettings.listening_history_enabled)) return;
     void flushListeningEvents();
@@ -4310,10 +4362,12 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     const syncWhenAvailable = () => {
       if (!active || !navigator.onLine || document.visibilityState !== "visible" || backendSyncInFlight.current) return;
       backendSyncInFlight.current = true;
-      void syncBackendLibrary(backendUser, backendSettings)
-        .catch(() => {
-          // Retry on the next online, foreground, or interval event.
+      void latestAccountSync.current(backendUser, backendSettings)
+        .then(async () => {
+          await flushListeningEvents(true);
+          if (accountSessionRef.current === backendUser.id && !libraryOutbox.pending(backendUser.id).length && !libraryOutbox.rejected(backendUser.id).length) markBackendSynced(backendUser.id);
         })
+        .catch(() => { setBackendSyncError("Some changes are waiting to sync. Please try again."); })
         .finally(() => {
           backendSyncInFlight.current = false;
           if (active) void flushListeningEvents();
@@ -4329,74 +4383,32 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       document.removeEventListener("visibilitychange", syncWhenAvailable);
     };
   }, [backendUser?.id, backendSettings?.cloud_sync_enabled, backendSettings?.playlist_sync_enabled, backendSettings?.listening_history_enabled, backendSettings?.analytics_sync_enabled]);
-  function saveCloudPlaylistSync(id: string, value: { revision: number; entries: Record<string, string> } | null) {
-    const next = { ...cloudPlaylistSyncRef.current };
-    if (value) next[id] = value;
-    else delete next[id];
-    cloudPlaylistSyncRef.current = next;
-    setCloudPlaylistSync(next);
-    saveStoredData("cloud-playlist-sync", JSON.stringify(next));
-  }
   async function createCloudPlaylist(playlist: Playlist, discovery?: { trackId: number; metadata: { url?: string; artwork?: string; spotify_url?: string } }) {
-    if (!backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
-    try {
-      let remote = await backend.createPlaylist({ id: playlist.id, name: playlist.name });
-      const entries: Record<string, string> = {};
-      for (const [position, trackId] of playlist.trackIds.entries()) {
-        const track = tracks.find((item) => item.id === trackId);
-        if (!track || !isKnownArtist(track.artist)) continue;
-        const added = await backend.addPlaylistSong(remote.id, remote.revision, {
-          entry_id: crypto.randomUUID(), title: track.title, artist: track.artist, position,
-          ...(discovery?.trackId === trackId ? { source_url: discovery.metadata.url, image_url: discovery.metadata.artwork, spotify_url: discovery.metadata.spotify_url } : {}),
-        });
-        entries[String(trackId)] = added.id;
-        remote = { ...remote, revision: added.playlist_revision };
-      }
-      saveCloudPlaylistSync(remote.id, { revision: remote.revision, entries });
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : "Playlist didn’t sync.");
+    const changes: LibraryMutation[] = [{ kind: "playlist-save", playlistId: playlist.id, name: playlist.name, create: true }];
+    for (const [position, trackId] of playlist.trackIds.entries()) {
+      const track = syncStateRef.current.tracks.find((item) => item.id === trackId);
+      if (!track || !isKnownArtist(track.artist)) continue;
+      const metadata = discovery?.trackId === trackId ? discovery.metadata : undefined;
+      changes.push({ kind: "song-add", playlistId: playlist.id, entryId: crypto.randomUUID(), position, song: { title: track.title, artist: track.artist, ...(metadata ? { source_url: metadata.url, image_url: metadata.artwork, spotify_url: metadata.spotify_url } : {}) } });
     }
+    await queueLibraryChanges(changes);
   }
   async function addCloudPlaylistTrack(playlist: Playlist, track: Track, position: number, discovery?: { url?: string; artwork?: string; spotify_url?: string }) {
-    if (!backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
     if (!isKnownArtist(track.artist)) return;
-    try {
-      let remote = cloudPlaylistSync[playlist.id];
-      if (!remote) {
-        await createCloudPlaylist(playlist, discovery ? { trackId: track.id, metadata: discovery } : undefined);
-        return;
-      }
-      const added = await backend.addPlaylistSong(playlist.id, remote.revision, {
-        entry_id: crypto.randomUUID(), title: track.title, artist: track.artist, position,
-        ...(discovery ? { source_url: discovery.url, image_url: discovery.artwork, spotify_url: discovery.spotify_url } : {}),
-      });
-      saveCloudPlaylistSync(playlist.id, { revision: added.playlist_revision, entries: { ...remote.entries, [String(track.id)]: added.id } });
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : "Song didn’t sync to the playlist.");
-    }
+    await queueLibraryChange({ kind: "song-add", playlistId: playlist.id, entryId: crypto.randomUUID(), position, song: { title: track.title, artist: track.artist, ...(discovery ? { source_url: discovery.url, image_url: discovery.artwork, spotify_url: discovery.spotify_url } : {}) } });
   }
   async function removeCloudPlaylistTrack(playlist: Playlist, track: Track) {
-    if (!backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
-    const remote = cloudPlaylistSync[playlist.id];
-    const entryId = remote?.entries[String(track.id)];
-    if (!remote || !entryId) return;
-    try {
-      await backend.removePlaylistSong(playlist.id, entryId, remote.revision);
-      const entries = { ...remote.entries };
-      delete entries[String(track.id)];
-      saveCloudPlaylistSync(playlist.id, { revision: remote.revision + 1, entries });
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : "Song removal didn’t sync.");
-    }
+    await queueLibraryChange({ kind: "song-delete", playlistId: playlist.id, song: { title: track.title, artist: track.artist } });
   }
   async function signOutOfBackend() {
     setBackendAuthBusy(true);
+    activateAccountLibrary(null);
     try {
       await backend.logout();
     } catch {
       // Clear the local session even when the device is offline.
     }
-    clearBackendSession();
+    await clearBackendSession().catch(() => showToast("Couldn’t remove the saved session. Unlock your system keyring and try again."));
     setBackendUser(null);
     setBackendSettings(null);
     setBackendLastSyncedAt(null);
@@ -4422,9 +4434,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     try {
       const settings = await backend.updateSettings(changes);
       setBackendSettings(settings);
+        syncStateRef.current.backendSettings = settings;
       saveStoredData("backend-settings", JSON.stringify(settings));
+        saveStoredData(`backend-settings-${backendUser.id}`, JSON.stringify(settings));
       if (changes.listening_history_enabled === false || changes.analytics_sync_enabled === false) {
-        saveStoredData("pending-listening-events", "[]");
+        saveStoredData(`account-${backendUser.id}-listening-outbox`, "[]");
       }
       if (settings.cloud_sync_enabled && settings.playlist_sync_enabled) await syncBackendLibrary(backendUser, settings);
       else {
@@ -4559,12 +4573,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           item.id === dialog.playlist!.id ? { ...item, name } : item,
         ),
       );
-      const remote = cloudPlaylistSync[dialog.playlist.id];
-      if (remote && backendUser && backendSettings?.cloud_sync_enabled && backendSettings.playlist_sync_enabled) {
-        void backend.updatePlaylist(dialog.playlist.id, remote.revision, { name }).then((updated) => {
-          saveCloudPlaylistSync(updated.id, { ...remote, revision: updated.revision });
-        }).catch((error) => showToast(error instanceof Error ? error.message : "Playlist name didn’t sync."));
-      }
+      void queueLibraryChange({ kind: "playlist-save", playlistId: dialog.playlist.id, name, create: false });
     } else {
       const playlist: Playlist = {
         id: crypto.randomUUID(),
@@ -4659,7 +4668,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       cloudDownloadBusy={sharedDownloadBusy}
       onDownloadCloudSong={(song) => void downloadSharedSong(song)}
       onCloudDownloadControl={(id, action) => { void controlYoutubeDownload(id, action); }}
-      onRemoveCloudSong={selectedPlaylist ? (song) => confirmRemoveCloudPlaylistSong(selectedPlaylist, song) : undefined}
       emptyTitle={
         scanning
           ? "Scanning music…"
@@ -5261,6 +5269,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   authBusy={backendAuthBusy}
                   authError={backendAuthError}
                   lastSyncedAt={backendLastSyncedAt}
+                  syncError={backendSyncError}
+                  syncIssueCount={backendUser ? libraryOutbox.rejected(backendUser.id).length : 0}
+                  onReviewSyncIssues={() => setSyncIssuesOpen(true)}
                   syncBusy={backendSyncBusy}
                   mobileSidebar
                   onSignIn={signInToBackend}
@@ -5388,6 +5399,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             authBusy={backendAuthBusy}
             authError={backendAuthError}
             lastSyncedAt={backendLastSyncedAt}
+            syncError={backendSyncError}
+            syncIssueCount={backendUser ? libraryOutbox.rejected(backendUser.id).length : 0}
+            onReviewSyncIssues={() => setSyncIssuesOpen(true)}
             syncBusy={backendSyncBusy}
             onSignIn={signInToBackend}
             onAccountDashboard={() => void openAccountDashboard()}
@@ -8313,10 +8327,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     onPointerCancel={() => cancelMobileSheetDrag("actions")}
                   />
                   <div className="mobile-action-track">
-                    <Cover
-                      className="mobile-queue-cover"
-                      keys={[menu.track.artworkKey]}
-                    />
+                    {activeCloudMenuSong?.image_url
+                      ? <img className="mobile-queue-cover" src={activeCloudMenuSong.image_url} alt="" />
+                      : <Cover className="mobile-queue-cover" keys={[menu.track.artworkKey]} />}
                     <span>
                       <strong>{menu.track.title}</strong>
                       <small>{menu.track.artist}</small>
@@ -8324,6 +8337,15 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   </div>
                 </div>
               )}
+              {activeCloudMenuSong ? (
+                selectedPlaylist ? <button role="menuitem" onClick={() => {
+                  confirmRemoveCloudPlaylistSong(selectedPlaylist, activeCloudMenuSong);
+                  setMenu(null);
+                }}>
+                  <Trash2 size={15} />
+                  Remove from playlist
+                </button> : null
+              ) : <>
               <button
                 role="menuitem"
                 onClick={() => openMetadataEditor(menu.track)}
@@ -8491,6 +8513,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   Artists like this
                 </button>
               )}
+              </>}
             </div>
           </>,
           isAndroid ? (appFrameRef.current ?? document.body) : document.body,
@@ -8593,6 +8616,46 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 </button>
               </div>
             </section>
+          </section>
+        </div>
+      )}
+      {syncIssuesOpen && backendUser && (
+        <div
+          className="dialog-overlay"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) setSyncIssuesOpen(false);
+          }}
+        >
+          <section
+            className="playlist-dialog sync-issues-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sync-issues-title"
+          >
+            <div className="dialog-title">
+              <h2 id="sync-issues-title">Sync issues</h2>
+              <button className="icon-button" aria-label="Close sync issues" onClick={() => setSyncIssuesOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            {libraryOutbox.rejected(backendUser.id).length === 0 ? (
+              <p className="sync-issues-empty">No sync issues to review.</p>
+            ) : (
+              <ul className="sync-issues-list">
+                {libraryOutbox.rejected(backendUser.id).map((issue) => (
+                  <li key={issue.id} className="sync-issue-row">
+                    <div className="sync-issue-copy">
+                      <strong>{describeSyncIssue(issue.change)}</strong>
+                      <span>{issue.message}</span>
+                    </div>
+                    <div className="sync-issue-actions">
+                      <button onClick={() => retrySyncIssue(issue.id, issue.change)}>Retry</button>
+                      <button onClick={() => dismissSyncIssue(issue.id)}>Dismiss</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </div>
       )}

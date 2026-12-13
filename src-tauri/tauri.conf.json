@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: https://api.dicebear.com https://ytimg.com https://*.ytimg.com https://i.scdn.co https://scdn.co https://*.scdn.co https://spotifycdn.com https://*.spotifycdn.com; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost https://api.github.com https://michoplay-api.mainza.dev http://127.0.0.1:8000 http://localhost:8000; frame-src https://www.youtube-nocookie.com https://www.youtube.com"
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: https://api.dicebear.com https://ytimg.com https://*.ytimg.com https://i.scdn.co https://scdn.co https://*.scdn.co https://spotifycdn.com https://*.spotifycdn.com; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost https://api.github.com https://michoplay-api.mainza.dev https://michoplay.mainza.dev http://127.0.0.1:8000 http://localhost:8000; frame-src https://www.youtube-nocookie.com https://www.youtube.com"
     }
   },
   "plugins": {

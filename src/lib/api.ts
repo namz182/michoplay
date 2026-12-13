@@ -22,7 +22,13 @@ export type LyricsSearchResult = { id: number; trackName: string; artistName: st
 export type YoutubeDownloadPlaylist = { id: string; title: string; index: number; total: number };
 export type YoutubeDownloadPhase = "queued" | "preparing" | "fetching" | "downloading" | "processing" | "metadata" | "lyrics" | "verifying" | "saving" | "paused" | "completed" | "failed" | "cancelled";
 export type YoutubeDownload = { id: string; title: string; url: string; thumbnail: string | null; isPlaylist: boolean; playlist?: YoutubeDownloadPlaylist | null; status: "queued" | "downloading" | "paused" | "completed" | "failed" | "cancelled"; phase: YoutubeDownloadPhase; percent: number | null; downloadedBytes: number | null; totalBytes: number | null; totalBytesEstimated: boolean; speedBytesPerSecond: number | null; etaSeconds: number | null; message: string; filePaths?: string[] };
+export type CloudListeningContext = { ownerId: string; deviceId: string; timezone: string; playbackSource: string; playlistId: string | null };
+export type NativeListeningEvent = { id: string; ownerId: string; deviceId: string; timezone: string; title: string; artist: string; startedAtMs: number; endedAtMs: number; listenedMs: number; durationMs: number; playbackSource: "library" | "playlist" | "favorites" | "discovery" | "queue" | "unknown"; playlistId: string | null; repeated: boolean };
+
 export const api = {
+  listeningSetContext: (context: CloudListeningContext | null) => invoke<void>("listening_set_context", { context }),
+  listeningPending: (ownerId: string) => invoke<NativeListeningEvent[]>("listening_pending", { ownerId }),
+  listeningAcknowledge: (ownerId: string, ids: string[]) => invoke<void>("listening_acknowledge", { ownerId, ids }),
   appDataLoad: () => invoke<Record<string, string>>("app_data_load"),
   appDataMigrate: (entries: Record<string, string>) => invoke<void>("app_data_migrate", { entries }),
   appDataSave: (key: string, value: string) => invoke<void>("app_data_save", { key, value }),

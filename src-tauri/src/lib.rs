@@ -42,6 +42,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use walkdir::WalkDir;
 
 mod app_data;
+mod credentials;
+mod cloud_listening;
 #[cfg(not(target_os = "android"))]
 mod captions;
 mod replay;
@@ -785,6 +787,7 @@ struct PlayerSnapshot {
 
 #[derive(Default)]
 struct PlayerCore {
+    cloud_listening: cloud_listening::Tracker,
     roots: Vec<PathBuf>,
     tracks: Vec<LibraryTrack>,
     track_indices: HashMap<u64, usize>,
@@ -2383,6 +2386,7 @@ impl PlayerCore {
             .try_seek(Duration::from_millis(position_ms))
             .map_err(|_| "This audio format can’t seek.".to_owned())?;
         self.replay.rebase(position_ms);
+        self.cloud_listening.rebase(position_ms);
         Ok(())
     }
 
@@ -2394,6 +2398,7 @@ impl PlayerCore {
             .unwrap_or(0);
         let ended = self.is_playing && self.sink.as_ref().is_some_and(Sink::empty);
         self.replay.observe(position, self.is_playing, ended);
+        self.cloud_listening.observe(position, self.is_playing, ended);
         if ended {
             self.replay.finish(true);
         }
@@ -2432,6 +2437,7 @@ impl PlayerCore {
             .map(|sink| sink.get_pos().as_millis() as u64)
             .unwrap_or(0);
         self.replay.rebase(pos);
+        self.cloud_listening.rebase(pos);
         Ok(())
     }
 
@@ -2552,6 +2558,7 @@ impl PlayerCore {
         }
         if self.current_queue_index.is_none() {
             self.replay.finish(false);
+            self.cloud_listening.finish();
             self.resume_after_interruption = false;
             self.is_playing = false;
             if let Some(sink) = &self.sink {
@@ -2634,6 +2641,7 @@ impl PlayerCore {
             let Some(next) = next else {
                 self.track_listening();
                 self.replay.finish(false);
+            self.cloud_listening.finish();
                 self.is_playing = false;
                 if let Some(sink) = &self.sink {
                     sink.stop();
@@ -2706,7 +2714,9 @@ impl PlayerCore {
         }
         self.track_listening();
         self.replay.finish(false);
+            self.cloud_listening.finish();
         self.replay.start(&self.tracks[track_index].track);
+        self.cloud_listening.start(&self.tracks[track_index].track, 0);
         let sink = self.sink.as_ref().expect("sink initialized");
         sink.clear();
         sink.append(EqualizerSource::new(
@@ -6131,6 +6141,7 @@ async fn library_delete_track(
     if playing_track == Some(track_id) {
         core.track_listening();
         core.replay.finish(false);
+        core.cloud_listening.finish();
         if let Some(sink) = core.sink.take() {
             sink.stop();
         }
@@ -6547,6 +6558,12 @@ pub fn run() {
             fs::create_dir_all(&storage_dir)?;
             // An unavailable analytics database must never prevent music playback.
             let _ = replay::initialize(app.handle(), &storage_dir);
+            let _ = cloud_listening::initialize(app.handle(), &storage_dir);
+            let clock = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(500));
+                if let Ok(mut core) = clock.state::<AppState>().0.lock() { core.snapshot(); }
+            });
             #[cfg(not(target_os = "android"))]
             {
                 let downloads_path = storage_dir.join("downloads.json");
@@ -6866,6 +6883,11 @@ pub fn run() {
             app_data_load,
             app_data_migrate,
             app_data_save,
+            credentials::credential_load,
+            credentials::credential_save,
+            cloud_listening::listening_set_context,
+            cloud_listening::listening_pending,
+            cloud_listening::listening_acknowledge,
             library_cached_tracks,
             library_update_track_metadata,
             library_delete_track,
@@ -6903,6 +6925,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 if let Ok(mut core) = app.state::<AppState>().0.lock() {
                     core.track_listening();
+                    core.cloud_listening.finish();
                     core.replay.flush_on_exit();
                 }
             }

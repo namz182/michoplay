@@ -523,16 +523,6 @@ button:disabled {
   white-space: nowrap;
 }
 .profile-menu-backdrop{position:fixed;z-index:1190;inset:0;width:100%;height:100%;border:0;background:rgba(0,0,0,.56)}
-.profile-menu-mobile-sidebar{position:fixed;z-index:1200;top:0;right:0;bottom:0;width:min(360px,88vw);max-height:100dvh;padding:calc(8px + env(safe-area-inset-top)) 0 calc(10px + env(safe-area-inset-bottom));border:0;border-left:1px solid #383838;border-radius:16px 0 0 16px;background:#202020;box-shadow:-18px 0 48px rgba(0,0,0,.45)}
-.profile-mobile-sidebar-heading{display:flex;min-height:68px;align-items:center;gap:11px;padding:0 15px 12px;border-bottom:1px solid #3c3c3c;margin-bottom:7px}
-.profile-mobile-sidebar-heading>img{width:38px;height:38px;flex:0 0 38px;border:1px solid #414544;border-radius:50%;background:#151717;object-fit:cover}
-.profile-mobile-sidebar-heading>span{display:grid;min-width:0;flex:1;gap:3px}
-.profile-mobile-sidebar-heading strong{overflow:hidden;color:#f4f4f4;font-size:14px;text-overflow:ellipsis;white-space:nowrap}
-.profile-mobile-sidebar-heading small{overflow:hidden;color:#aaa7ad;font-size:11px;text-overflow:ellipsis;white-space:nowrap}
-.profile-mobile-sidebar-heading>button{display:grid;width:36px;height:36px;flex:0 0 36px;place-items:center;border:0;border-radius:50%;background:transparent;color:#ccc;cursor:pointer}
-.profile-mobile-sidebar-heading>button:hover{background:#353535;color:#fff}
-.profile-menu-account-summary{display:grid;min-height:52px;align-content:center;gap:4px;padding:5px 16px;color:#f0f0f0;font-size:13px}
-.profile-menu-account-summary small{overflow:hidden;color:#aaa7ad;font-size:11px;text-overflow:ellipsis;white-space:nowrap}
 .profile-menu-chevron { transition: transform 150ms ease; }
 .profile-menu-chevron.is-open { transform: rotate(180deg); }
 .profile-menu-settings { padding: 2px 0 5px; border-top: 1px solid #3c3c3c; border-bottom: 1px solid #3c3c3c; background: #202020; }
@@ -639,7 +629,7 @@ button:disabled {
   transition: transform 150ms ease;
 }
 .profile-menu-switch.on {
-  background: #4c9a73;
+  background: var(--brand-gradient);
 }
 .profile-menu-switch.on i {
   transform: translateX(13px);
@@ -5343,6 +5333,63 @@ body.resizing {
 .playlist-dialog > .primary-button {
   justify-content: center;
   justify-self: end;
+}
+.sync-issues-dialog {
+  width: min(460px, 100%);
+  max-height: min(80dvh, 560px);
+  overflow-y: auto;
+}
+.sync-issues-empty {
+  margin: 0;
+  color: #b8afc1;
+  font-size: 13px;
+}
+.sync-issues-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sync-issue-row {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(235, 112, 112, 0.25);
+  border-radius: 8px;
+  background: rgba(235, 112, 112, 0.08);
+}
+.sync-issue-copy {
+  display: grid;
+  gap: 4px;
+}
+.sync-issue-copy strong {
+  color: #f0f0f0;
+  font-size: 13px;
+}
+.sync-issue-copy span {
+  color: #ffb4b4;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.sync-issue-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sync-issue-actions button {
+  padding: 6px 12px;
+  border: 1px solid #454545;
+  border-radius: 999px;
+  background: #292929;
+  color: #f4f4f4;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sync-issue-actions button:hover {
+  background: #363636;
 }
 .metadata-dialog {
   width: min(480px, 100%);
@@ -13147,6 +13194,7 @@ body:has(.android-app),
 }
 
 .profile-menu-sync{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0;padding:10px 12px;border-top:1px solid #ffffff12;border-bottom:1px solid #ffffff12;background:#202020}.profile-menu-sync-copy{display:grid;min-width:0;gap:4px}.profile-menu-sync-copy>span{color:#b7b7b7;font-size:11px}.profile-menu-sync-copy time{overflow:hidden;color:#f0f0f0;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.profile-menu-sync-button{display:inline-flex;min-height:34px;flex:none;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:1px solid #454545;border-radius:999px;background:#292929;color:#f4f4f4;font:inherit;font-size:11px;font-weight:650;cursor:pointer}.profile-menu-sync-button:hover:not(:disabled){background:#363636}.profile-menu-sync-button svg{color:var(--brand-highlight,#d8eee4)}.profile-menu-sync-button:disabled{opacity:.6;cursor:wait}.profile-menu-sync-spin{animation:profile-sync-spin .8s linear infinite}@keyframes profile-sync-spin{to{transform:rotate(360deg)}}
+.profile-menu-sync-issue{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 12px 6px;padding:9px 10px;border:1px solid rgba(235,112,112,.35);border-radius:5px;background:rgba(235,112,112,.1);color:#ffb4b4;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.profile-menu-sync-issue:hover{background:rgba(235,112,112,.18)}.profile-menu-sync-issue svg{flex:none}
 @media(max-width:360px){.profile-menu-sync{align-items:flex-start;flex-direction:column}.profile-menu-sync-button{align-self:flex-end}}
 .cloud-row-indicator{display:inline-block;margin-right:9px;color:#aaa4ae;vertical-align:-2px}
 .cloud-row-cover{width:36px;height:36px;flex:0 0 36px;border-radius:5px;object-fit:cover}
@@ -13155,3 +13203,56 @@ body:has(.android-app),
 .cloud-library-row .track-actions{justify-content:center}
 .cloud-library-row .track-actions{gap:4px}
 .cloud-row-download-state{min-width:63px;min-height:32px;gap:3px;padding-inline:4px;font-size:9px}
+
+/* Mobile profile drawer: left-side sheet with breathing room around each action. */
+.profile-menu-mobile-sidebar{
+  position:fixed;z-index:1200;top:0;right:auto;bottom:0;left:0;
+  display:flex;flex-direction:column;width:min(420px,calc(100vw - 24px));max-width:calc(100vw - 24px);min-width:0;height:100dvh;max-height:100dvh;
+  overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:calc(10px + env(safe-area-inset-top)) 0 calc(16px + env(safe-area-inset-bottom));
+  border:0;border-right:1px solid #383838;border-radius:0 16px 16px 0;background:#202020;
+  box-shadow:18px 0 48px rgba(0,0,0,.45);overscroll-behavior:contain
+}
+.profile-mobile-account-card{flex:none;margin:8px 12px 12px;overflow:hidden;border-radius:14px;background:#2a2a2a}
+.profile-mobile-account-top{display:flex;min-height:78px;align-items:center;gap:6px;padding:0 24px 0 12px}
+.profile-mobile-account-profile{display:flex;min-width:0;min-height:74px;flex:1;align-items:center;gap:13px;padding:0;border:0;background:transparent;color:#f4f4f4;text-align:left;cursor:pointer}
+.profile-mobile-account-profile>img{width:48px;height:48px;flex:0 0 48px;border:1px solid #494949;border-radius:50%;background:#161616;object-fit:cover}
+.profile-mobile-account-profile>span{display:grid;min-width:0;flex:1;gap:4px}
+.profile-mobile-account-profile strong{max-width:100%;overflow:hidden;font-size:17px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
+.profile-mobile-account-profile small{max-width:100%;overflow:hidden;color:#bcb8bf;font-size:13px;text-overflow:ellipsis;white-space:nowrap}
+.profile-mobile-account-profile>svg{flex:0 0 auto;color:#c2bec5}
+.profile-mobile-account-close{display:grid;width:36px;height:40px;flex:0 0 36px;place-items:center;border:0;border-radius:50%;background:transparent;color:#c9c5cc;cursor:pointer}
+.profile-mobile-account-close:hover{background:#383838;color:#fff}
+.profile-mobile-add-account{display:flex;width:100%;min-height:56px;align-items:center;gap:13px;padding:0 12px 0 10px;border:0;border-top:1px solid #454545;background:transparent;color:#f4f4f4;font:inherit;font-size:16px;font-weight:650;text-align:left;cursor:pointer}
+.profile-mobile-add-account>span{display:grid;width:36px;height:36px;place-items:center;border-radius:50%;background:#3c3c3c;color:#ddd}
+.profile-menu-mobile-sidebar>.profile-menu-sync{flex:none;margin:4px 12px 10px;padding:13px 24px 13px 12px;border:0;border-radius:12px;background:#292929}
+.profile-menu-mobile-sidebar>.profile-menu-sync .profile-menu-sync-copy>span{font-size:12px}
+.profile-menu-mobile-sidebar>.profile-menu-sync .profile-menu-sync-copy time{font-size:14px}
+.profile-menu-mobile-sidebar>.profile-menu-sync .profile-menu-sync-button{min-height:40px;padding:0 12px;font-size:12px}
+.profile-menu-mobile-sidebar>button[role="menuitem"]{box-sizing:border-box;flex:none;min-height:56px;justify-content:flex-start;gap:16px;margin:1px 12px;width:calc(100% - 24px);max-width:calc(100% - 24px);padding:0 30px 0 13px;border-radius:11px;font-size:16px}
+.profile-menu-mobile-sidebar>button[role="menuitem"]:hover{background:#303030}
+.profile-menu-mobile-sidebar>button[role="menuitem"]>svg:first-child{width:21px;height:21px;flex:0 0 21px;color:#e2dfe5}
+.profile-menu-mobile-sidebar>button[role="menuitem"]>span{flex:1}
+.profile-menu-mobile-sidebar>button[role="menuitem"]>svg:last-child:not(:first-child){margin-left:auto}
+.profile-menu-mobile-sidebar .profile-menu-settings{flex:none;margin:0 12px 8px;overflow:hidden;border:0;border-radius:11px;background:#292929}
+.profile-menu-mobile-sidebar .profile-menu-settings>button{width:100%;min-width:0;min-height:48px;padding:0 30px 0 18px;font-size:14px}
+.profile-menu-mobile-sidebar .profile-menu-settings>button>span:first-child{min-width:0;overflow-wrap:anywhere}
+.profile-menu-mobile-sidebar .profile-menu-rule{flex:none;height:1px;margin:auto 0 8px;background:#414141}
+.profile-menu-mobile-sidebar>.profile-menu-rule+button[role="menuitem"]{margin-bottom:4px}
+.profile-menu-mobile-sidebar .profile-menu-notice{flex:none;margin:8px 16px;color:#ccc}
+.profile-menu-mobile-sidebar .profile-menu-switch.on{background:var(--brand-gradient)}
+.profile-menu-mobile-sidebar .profile-menu-switch{flex:0 0 29px}
+.cloud-library-row .track-actions{justify-content:flex-end;gap:8px}
+.cloud-library-row .cloud-row-download-state{min-width:66px;min-height:34px;padding-inline:7px;font-size:10px}
+.cloud-library-row .cloud-row-menu{width:32px;height:34px;flex:0 0 32px;opacity:1}
+.android-app .track-row.cloud-library-row{grid-template-columns:27px minmax(0,1fr) 112px;gap:7px}
+.android-app .cloud-library-row .track-actions{gap:5px}
+.android-app .cloud-library-row .cloud-row-download-state{width:66px;min-width:66px;height:36px;min-height:36px;flex:0 0 66px;padding-inline:5px;font-size:10px}
+.android-app .cloud-library-row .track-actions .cloud-row-menu{width:38px;height:40px;flex:0 0 38px}
+@media(max-width:420px){
+  .profile-menu-mobile-sidebar{width:calc(100vw - 24px);max-width:calc(100vw - 24px)}
+  .profile-mobile-account-profile strong{font-size:16px}
+  .profile-menu-mobile-sidebar>.profile-menu-sync{align-items:center;flex-direction:row}
+  .profile-menu-mobile-sidebar>.profile-menu-sync .profile-menu-sync-button{align-self:center}
+  .android-app .track-row.cloud-library-row{grid-template-columns:24px minmax(0,1fr) 104px;gap:5px}
+  .android-app .cloud-library-row .cloud-row-download-state{width:60px;min-width:60px;flex-basis:60px}
+}

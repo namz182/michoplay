@@ -1,7 +1,7 @@
 import { LyricsBadge } from "../../components/LyricsBadge";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
-import { Check, Cloud, Clock3, Download, Heart, LoaderCircle, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
+import { Check, Cloud, Clock3, Download, Heart, LoaderCircle, MoreHorizontal, Pause, Play } from "lucide-react";
 import type { PlayerSnapshot, Track, YoutubeDownload } from "../../lib/api";
 import { normalizeText } from "../../lib/catalogue-downloads";
 import { Cover } from "../../app/Artwork";
@@ -41,10 +41,9 @@ type TrackRowsProps = {
   cloudDownloadBusy?: boolean;
   onDownloadCloudSong?: (song: CloudSongRow) => void;
   onCloudDownloadControl?: (id: string, action: "resume" | "cancel") => void;
-  onRemoveCloudSong?: (song: CloudSongRow) => void;
 };
 
-function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHeightOverride, playCounts, showPlayCount = false, onPlay, onFavorite, onMenu, emptyTitle, emptyMessage, emptyAction, cloudSongs, downloads = [], cloudDownloadBusy = false, onDownloadCloudSong, onCloudDownloadControl, onRemoveCloudSong }: TrackRowsProps) {
+function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHeightOverride, playCounts, showPlayCount = false, onPlay, onFavorite, onMenu, emptyTitle, emptyMessage, emptyAction, cloudSongs, downloads = [], cloudDownloadBusy = false, onDownloadCloudSong, onCloudDownloadControl }: TrackRowsProps) {
   const [dismissedPlayControl, setDismissedPlayControl] = useState<number | null>(null);
   const [range, setRange] = useState({ start: 0, end: 80 });
   const listRef = useRef<HTMLDivElement>(null);
@@ -128,7 +127,7 @@ function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHei
           onPlay(track);
         };
         const favorite = favorites.has(track.id);
-        return <div role="row" key={track.id} className={`track-row ${!cloudSong && player.currentTrackId === track.id ? "playing" : ""} ${playControlDismissed ? "suppress-row-play" : ""} ${cloudSong ? "cloud-library-row" : ""}`} style={{ position: "absolute", top: index * rowHeight, left: 0, right: 0, height: rowHeight }} onMouseLeave={() => { if (playControlDismissed) setDismissedPlayControl(null); }} onContextMenu={cloudSong ? undefined : (event) => onMenu(track, event)}>
+        return <div role="row" key={track.id} className={`track-row ${!cloudSong && player.currentTrackId === track.id ? "playing" : ""} ${playControlDismissed ? "suppress-row-play" : ""} ${cloudSong ? "cloud-library-row" : ""}`} style={{ position: "absolute", top: index * rowHeight, left: 0, right: 0, height: rowHeight }} onMouseLeave={() => { if (playControlDismissed) setDismissedPlayControl(null); }} onContextMenu={(event) => onMenu(track, event)}>
           <button className="track-number" aria-label={cloudSong ? `${track.title} is saved in the cloud` : `${active ? "Pause" : "Play"} ${track.title}`} disabled={Boolean(cloudSong)} onClick={playTrack}>
             {active ? <span className="playing-animation" aria-label="Playing"><i /><i /><i /></span> : <span className="row-index">{index + 1}</span>}
             {!cloudSong && (active ? <Pause className="row-play" size={15} fill="currentColor" /> : <Play className="row-play" size={15} fill="currentColor" />)}
@@ -145,7 +144,7 @@ function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHei
           <span className="track-actions" role="cell">
             {cloudSong ? <>
               <CloudDownloadAction song={cloudSong} job={cloudJob} busy={cloudDownloadBusy} onDownload={onDownloadCloudSong} onControl={onCloudDownloadControl} />
-              {onRemoveCloudSong && <button className="row-action cloud-row-remove" aria-label={`Remove ${track.title} from playlist`} title="Remove from playlist" onClick={() => onRemoveCloudSong(cloudSong)}><Trash2 size={15} /></button>}
+              <button className="row-action menu-trigger cloud-row-menu" aria-label={`Actions for ${track.title}`} title="Song actions" onClick={(event) => onMenu(track, event)}><MoreHorizontal size={17} /></button>
             </> : <button className={`row-action favorite-action ${favorite ? "selected" : ""}`} aria-label={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => onFavorite(track.id)}><Heart size={15} fill={favorite ? "currentColor" : "none"} /></button>}
             {!cloudSong && <span className="track-duration">{time(track.durationMs)}</span>}
             {!cloudSong && <button className="row-action menu-trigger" aria-label={`Actions for ${track.title}`} onClick={(event) => onMenu(track, event)}><MoreHorizontal size={17} /></button>}
@@ -186,7 +185,6 @@ export function TrackRows(props: TrackRowsProps) {
     onMenu: (...args: Parameters<TrackRowsProps["onMenu"]>) => latest.current.onMenu(...args),
     onDownloadCloudSong: (...args: Parameters<NonNullable<TrackRowsProps["onDownloadCloudSong"]>>) => latest.current.onDownloadCloudSong?.(...args),
     onCloudDownloadControl: (...args: Parameters<NonNullable<TrackRowsProps["onCloudDownloadControl"]>>) => latest.current.onCloudDownloadControl?.(...args),
-    onRemoveCloudSong: (...args: Parameters<NonNullable<TrackRowsProps["onRemoveCloudSong"]>>) => latest.current.onRemoveCloudSong?.(...args),
   }), []);
   return <MemoTrackRows {...props} {...actions} player={player} />;
 }

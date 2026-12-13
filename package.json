@@ -16,7 +16,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:prepare-tools": "node scripts/prepare-desktop-tools.mjs",
-    "test:replay": "node --experimental-strip-types tests/replay.test.ts"
+    "test:replay": "node --experimental-strip-types tests/replay.test.ts",
+    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

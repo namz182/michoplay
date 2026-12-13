@@ -1,5 +1,7 @@
+import { readOAuthFlows } from "./oauth-flows";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { backendApiUrl, backendRequest, saveApiToken, type BackendUser } from "./backend";
+import { credential, saveCredential } from "./credentials";
 import { saveStoredData, stored } from "./storage";
 
 function oauthCallbackUri() {
@@ -39,17 +41,27 @@ export function saveBackendUser(user: BackendUser | null) {
   saveStoredData(userKey, JSON.stringify(user));
 }
 
-export function takePkceVerifier(): string | null {
-  const value = stored<unknown>(verifierKey, null);
-  saveStoredData(verifierKey, "null");
-  return typeof value === "string" ? value : null;
+let flowWrites = Promise.resolve();
+function updateFlows(update: (flows: ReturnType<typeof readOAuthFlows>) => void) {
+  const write = flowWrites.catch(() => undefined).then(async () => {
+    const flows = readOAuthFlows(credential(verifierKey));
+    update(flows);
+    await saveCredential(verifierKey, Object.keys(flows).length ? JSON.stringify(flows) : null);
+  });
+  flowWrites = write;
+  return write;
 }
-
+export function takePkceVerifier(flowId: string | null = null): string | null {
+  return readOAuthFlows(credential(verifierKey))[flowId ?? "legacy"]?.verifier ?? null;
+}
+export function finishPkceFlow(flowId: string | null) { return updateFlows((flows) => { delete flows[flowId ?? "legacy"]; }); }
 export async function beginGoogleSignIn() {
   const { verifier, challenge } = await createPkcePair();
-  saveStoredData(verifierKey, JSON.stringify(verifier));
+  const flowId = crypto.randomUUID();
+  await updateFlows((flows) => { flows[flowId] = { verifier, createdAt: Date.now() }; });
   const url = new URL(backendApiUrl("/auth/google/redirect"));
   url.searchParams.set("code_challenge", challenge);
+  url.searchParams.set("client_state", flowId);
   url.searchParams.set("redirect_uri", oauthCallbackUri());
   await openUrl(url.href);
 }
@@ -60,31 +72,34 @@ export async function exchangeGoogleCode(code: string, verifier: string, deviceN
     auth: false,
     body: { code, code_verifier: verifier, device_name: deviceName },
   });
-  saveApiToken(response.data.token);
+  await saveApiToken(response.data.token);
+  saveStoredData("auth-signed-out", "false");
   saveBackendUser(response.data.user);
   return response.data.user;
 }
 
-export function backendDeviceId() {
-  const existing = stored<unknown>(deviceIdKey, null);
+export function backendDeviceId(userId = savedBackendUser()?.id ?? "guest") {
+  const scopedKey = `${deviceIdKey}-${userId}`;
+  const existing = stored<unknown>(scopedKey, null);
   if (typeof existing === "string" && /^[0-9a-f-]{36}$/i.test(existing)) return existing;
   const id = crypto.randomUUID();
-  saveStoredData(deviceIdKey, JSON.stringify(id));
+  saveStoredData(scopedKey, JSON.stringify(id));
   return id;
 }
 
-export function clearBackendSession() {
-  saveApiToken(null);
+export async function clearBackendSession() {
+  saveStoredData("auth-signed-out", "true");
   saveBackendUser(null);
-  saveStoredData(verifierKey, "null");
+  await Promise.all([saveApiToken(null), saveCredential(verifierKey, null)]);
 }
 
-export function authCallbackFromUrl(value: string): string | null {
+export function authCallbackFromUrl(value: string): { code: string; flowId: string | null } | null {
   try {
     const url = new URL(value);
     const scheme = import.meta.env.VITE_MICHOPLAY_APP_SCHEME?.trim().replace(/:$/, "");
     if (!scheme || url.protocol !== `${scheme}:` || url.hostname !== "auth" || url.pathname !== "/callback") return null;
-    return url.searchParams.get("code");
+    const code = url.searchParams.get("code");
+    return code ? { code, flowId: url.searchParams.get("flow_id") } : null;
   } catch {
     return null;
   }
