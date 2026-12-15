@@ -108,7 +108,6 @@ import { youtubeDownloadErrorText } from "../lib/youtube-size";
 import { Cover, useArtwork } from "./Artwork";
 import { LyricsBadge } from "../components/LyricsBadge";
 import { LyricsView } from "../screens/lyrics/LyricsView";
-import { discovery as discoveryApi } from "../lib/discovery";
 import type { DiscoveryTrack } from "../lib/discovery-contract";
 import { matchYoutubeSong, normalizeText, songQuery } from "../lib/catalogue-downloads";
 import { PlaylistSelection } from "../components/downloads/PlaylistSelection";
@@ -346,9 +345,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const seekCommitVersion = useRef(0);
   const [search, setSearch] = useState(launchView.search);
   const [searchOpen, setSearchOpen] = useState(launchView.searchOpen);
-  const [discoveryTracks, setDiscoveryTracks] = useState<DiscoveryTrack[]>([]);
-  const [discoverySearching, setDiscoverySearching] = useState(false);
-  const [discoverySearchError, setDiscoverySearchError] = useState("");
   const [discoveryInitialQuery, setDiscoveryInitialQuery] = useState("");
   const [discoveryInitialTrack, setDiscoveryInitialTrack] = useState<DiscoveryTrack | null>(null);
   const [discoveryInitialLocalTrack, setDiscoveryInitialLocalTrack] = useState<Track | null>(null);
@@ -812,29 +808,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     onLoadMoreError: () =>
       setMessage("Couldn't load more YouTube results. Try again."),
   });
-  useEffect(() => {
-    const query = search.trim();
-    if (!globalSearchActive || query.length < 2) {
-      setDiscoveryTracks([]);
-      setDiscoverySearching(false);
-      setDiscoverySearchError("");
-      return;
-    }
-    const controller = new AbortController();
-    setDiscoveryTracks([]);
-    setDiscoverySearching(true);
-    setDiscoverySearchError("");
-    const timer = window.setTimeout(() => {
-      void discoveryApi.search(query, "", controller.signal).then((response) => {
-        if (!controller.signal.aborted) setDiscoveryTracks(response.tracks);
-      }).catch((reason: unknown) => {
-        if (!controller.signal.aborted) setDiscoverySearchError(reason instanceof Error ? reason.message : "Discovery is unavailable.");
-      }).finally(() => {
-        if (!controller.signal.aborted) setDiscoverySearching(false);
-      });
-    }, 450);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [search, globalSearchActive]);
   const youtubeResults = folderYoutubeSearch.results;
   const setYoutubeResults = folderYoutubeSearch.setResults;
   const youtubeSearching = folderYoutubeSearch.searching;
@@ -2588,21 +2561,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           prior.filter((url) => url !== selected.url),
         );
     });
-  }
-
-  async function requestDiscoveryDownload(track: DiscoveryTrack) {
-    const song = { title: track.name, artist: track.artist, durationSeconds: track.duration_ms > 0 ? track.duration_ms / 1000 : null };
-    try {
-      const candidates = await api.youtubeSearch(songQuery(song), 10, 0, false, false);
-      const candidate = matchYoutubeSong(song, candidates);
-      if (!candidate) {
-        setMessage(`Couldn't find a confident YouTube match for ${track.name}.`);
-        return;
-      }
-      await queueYoutubeDownload({ ...candidate, title: track.name, artist: track.artist }, undefined, undefined, true);
-    } catch {
-      setMessage("Couldn't find a download source. Check your connection and try again.");
-    }
   }
 
   function sharedTrackIsOnDevice(song: SharedSongItem): Track | undefined {
@@ -4822,25 +4780,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             ) : null}
           </section>
         )}
-      {search.trim().length >= 2 && (
-        <section className="global-search-group global-discovery-search-group">
-          <h2>Discover</h2>
-          {discoverySearching ? Array.from({ length: 3 }, (_, index) => (
-            <div className="global-search-discovery-skeleton" key={index}>
-              <span /><i /><i />
-            </div>
-          )) : discoverySearchError ? <p className="global-search-status">{discoverySearchError}</p>
-            : discoveryTracks.length ? discoveryTracks.slice(0, 5).map((track) => (
-              <div className="global-youtube-result-row" key={track.id || `${track.name}-${track.artist}`}>
-                <button className="global-search-result global-youtube-result" role="option" aria-label={`Open ${track.name} radio`} onClick={() => openDiscoveryTrack(track)}>
-                  {track.artwork ? <img className="cover global-search-cover" src={track.artwork} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="cover global-search-cover global-youtube-placeholder"><Compass size={18} /></span>}
-                  <span className="search-result-copy"><strong>{track.name}</strong><small>{track.artist}</small></span>
-                </button>
-                <button className="global-youtube-download" aria-label={`Download ${track.name}`} title="Find and download from YouTube" onClick={() => void requestDiscoveryDownload(track)}><Download size={16} /></button>
-              </div>
-            )) : <p className="global-search-status">No catalogue matches.</p>}
-        </section>
-      )}
       {searchResults.length ? (
         ["Song", "Artist", "Album", "Folder", "Playlist"].map((type) => {
           const group = searchResults.filter((result) => result.type === type);
@@ -5583,15 +5522,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     youtubeHasMore={globalYoutubeHasMore}
                     youtubeLoadingMore={globalYoutubeLoadingMore}
                     youtubeError={globalYoutubeError}
-                    discoveryTracks={discoveryTracks}
-                    discoveryLoading={discoverySearching}
-                    discoveryError={discoverySearchError}
                     onDiscover={openDiscoverSearch}
                     onBrowseArtists={openDiscoverBrowse}
                     onDiscoveryOpen={openDiscoveryTrack}
                     libraryTracks={tracks}
                     onPlayLibraryTrack={(track) => playCollection(track, tracks, sourceId("discover"))}
-                    onDiscoveryDownload={(track) => void requestDiscoveryDownload(track)}
                     onYoutubeDownload={(result, query, source) =>
                       requestYoutubeDownload(result, query, source)
                     }

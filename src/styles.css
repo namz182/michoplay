@@ -4424,39 +4424,6 @@ button:disabled {
   color: #fff;
   transform: scale(1.04);
 }
-.global-discovery-search-group { padding-bottom: 3px; }
-.global-search-discovery-skeleton {
-  display: grid;
-  min-height: 54px;
-  grid-template-columns: 42px minmax(0, 1fr);
-  align-content: center;
-  gap: 6px 11px;
-  padding: 5px 8px;
-}
-.global-search-discovery-skeleton > span,
-.global-search-discovery-skeleton > i {
-  display: block;
-  background: linear-gradient(100deg, #252329 20%, #39343e 42%, #252329 64%);
-  background-size: 220% 100%;
-  animation: youtube-shimmer 1.5s ease-in-out infinite;
-}
-.global-search-discovery-skeleton > span {
-  width: 42px;
-  height: 42px;
-  grid-row: span 2;
-  border-radius: 4px;
-}
-.global-search-discovery-skeleton > i {
-  width: 68%;
-  height: 8px;
-  align-self: end;
-  border-radius: 4px;
-}
-.global-search-discovery-skeleton > i:last-child {
-  width: 38%;
-  height: 6px;
-  align-self: start;
-}
 .home-discover-shelf { margin: 24px 0 27px; }
 .home-discover-prompts { gap: 12px; }
 .home-discover-card {
@@ -4510,9 +4477,7 @@ button:disabled {
   .global-search-browse { width: 34px; height: 34px; flex-basis: 34px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .global-search-browse,
-  .global-search-discovery-skeleton > span,
-  .global-search-discovery-skeleton > i { transition: none; animation: none; }
+  .global-search-browse { transition: none; animation: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -13161,11 +13126,6 @@ body:has(.android-app),
 .mobile-discover-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .mobile-discover-heading h2 { font-weight: 750; font-size: 22px; margin: 0; letter-spacing: -.6px; }
 .mobile-discover-heading > button { flex-shrink: 0; background: transparent; border: 0; padding: 10px 0 10px 10px; color: var(--brand-highlight); font-size: 12px; font-weight: 650; cursor: pointer; }
-.mobile-discovery-search-results .mobile-discover-heading { margin-bottom: 8px; }
-.mobile-discovery-search-results .mobile-discover-heading h2 { margin: 0; font-size: 16px; }
-.mobile-discovery-download { flex: 0 0 40px; min-height: 44px; display: grid; place-items: center; border: 0; background: transparent; color: var(--brand-highlight); cursor: pointer; }
-.mobile-discovery-search-results .mobile-youtube-search-result { display: flex; align-items: center; }
-.mobile-discovery-search-results .mobile-youtube-search-open { flex: 1; min-width: 0; }
 .android-app .mobile-discover-browse .discover-category-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .android-app .mobile-discover-browse .home-discover-card { height: 72px; min-height: 72px; padding: 8px; min-width: 0; flex-basis: auto; }
 .android-app .mobile-discover-browse .home-discover-card strong { font-size: 12px; line-height: 1.2; max-width: 100%; }

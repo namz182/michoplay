@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { invoke } from "../../lib/api";
 import { emptyRecap } from "./model";
 import type { Recap } from "./types";
 import { withReplayTimeout } from "./loading";

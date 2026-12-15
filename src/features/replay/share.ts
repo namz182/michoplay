@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { invoke } from "../../lib/api";
 import { michoplayWebsiteUrl } from "../../lib/app-links";
 import { drawStory, REPLAY_LOGO_KEY, storyDescription } from "./render";
 import type { ArtworkMap } from "./render";

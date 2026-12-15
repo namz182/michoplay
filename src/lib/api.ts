@@ -1,4 +1,17 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as invokeRaw } from "@tauri-apps/api/core";
+
+/**
+ * Tauri rejects with the Rust `Err(String)` rather than an Error. Call sites
+ * branch on `instanceof Error` before showing a message, so a bare string gets
+ * discarded and reported as a generic failure — which hides the real cause.
+ */
+export function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return invokeRaw<T>(command, args).catch((reason: unknown) => {
+    if (reason instanceof Error) throw reason;
+    const detail = typeof reason === "string" ? reason.trim() : "";
+    throw new Error(detail || "MichoPlay couldn’t complete that request.");
+  });
+}
 
 export type Folder = { path: string; name: string };
 export type Track = {
