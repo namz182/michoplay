@@ -10209,6 +10209,123 @@ body:has(.android-app),
   flex-basis: 18px;
   margin-bottom: 7px;
 }
+/*
+ * Only the handle drags this sheet: scrolling a long playlist list used to drag
+ * the sheet away and swallow the tap that followed.
+ */
+.mobile-playlist-sheet {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(
+    76dvh,
+    820px,
+    calc(100dvh - max(env(safe-area-inset-top), 24px) - 8px)
+  );
+  min-height: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 16px calc(env(safe-area-inset-bottom) + 15px);
+  border-radius: 22px 22px 0 0;
+  background: #242225;
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.28);
+  transform: translate3d(0, var(--mobile-sheet-drag, 0px), 0);
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mobile-playlist-sheet > .mobile-sheet-handle {
+  height: 18px;
+  flex: 0 0 18px;
+  margin-bottom: 3px;
+}
+.mobile-playlist-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+.mobile-playlist-heading h2 {
+  margin: 0;
+  font-size: 21px;
+  letter-spacing: -0.5px;
+}
+.mobile-playlist-heading small {
+  display: block;
+  overflow: hidden;
+  max-width: 62vw;
+  color: #b6b1ba;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-playlist-sheet .playlist-find {
+  min-height: 44px;
+  flex: 0 0 auto;
+}
+.mobile-playlist-sheet .playlist-find input {
+  font-size: 14px;
+}
+.mobile-playlist-new {
+  display: flex;
+  min-height: 48px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 11px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #343236;
+  color: var(--brand-highlight);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+}
+.mobile-playlist-options {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 1px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.mobile-playlist-options button {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 11px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #f3f0f4;
+  text-align: left;
+}
+.mobile-playlist-options button:active {
+  background: rgba(255, 255, 255, 0.07);
+}
+.mobile-playlist-options button > span {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.mobile-playlist-options strong {
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-playlist-options small {
+  color: #b6b1ba;
+  font-size: 12px;
+}
+.mobile-playlist-added {
+  flex: 0 0 auto;
+  color: var(--brand-highlight);
+}
 .mobile-sheet-handle {
   width: 38px;
   height: 16px;
@@ -10313,17 +10430,54 @@ body:has(.android-app),
 }
 .mobile-queue-row {
   --queue-shift-y: 0px;
+  --queue-swipe-x: 0px;
+  --queue-swipe-progress: 0;
   position: relative;
   display: flex;
   min-height: 60px;
   align-items: center;
   gap: 10px;
-  transform: translate3d(0, var(--queue-shift-y), 0);
+  transform: translate3d(var(--queue-swipe-x), var(--queue-shift-y), 0);
   transition:
     transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
     opacity 180ms ease,
     box-shadow 180ms ease;
   will-change: transform;
+}
+/* Swipe a row sideways to drop that song from the queue. */
+.mobile-queue-swipe-hint {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: rgba(227, 91, 91, calc(0.18 + 0.3 * var(--queue-swipe-progress)));
+  color: #ffd3d3;
+  opacity: var(--queue-swipe-progress);
+  pointer-events: none;
+  /* Cancels the row's slide so the affordance stays put underneath it. */
+  transform: translate3d(calc(-1 * var(--queue-swipe-x)), 0, 0);
+}
+.mobile-queue-swipe-hint svg:last-child {
+  margin-left: auto;
+}
+/* Only the icon in the strip the row uncovered should show. */
+.mobile-queue-row.swipe-left .mobile-queue-swipe-hint svg:first-child,
+.mobile-queue-row.swipe-right .mobile-queue-swipe-hint svg:last-child {
+  visibility: hidden;
+}
+.mobile-queue-row.swiping .mobile-queue-swipe-hint,
+.mobile-queue-row.swipe-releasing .mobile-queue-swipe-hint {
+  display: flex;
+}
+.mobile-queue-row.swiping {
+  transition: none;
+}
+.mobile-queue-row.swipe-releasing {
+  transition: transform 190ms cubic-bezier(0.3, 0, 0.2, 1);
 }
 .mobile-queue-row > span:nth-child(2),
 .mobile-queue-song > span:last-child {
@@ -10428,6 +10582,9 @@ body:has(.android-app),
   border: 0;
   background: transparent;
   color: #dedbe0;
+}
+.mobile-queue-order button.mobile-queue-remove {
+  color: #f0b0b0;
 }
 .mobile-queue-drag-handle {
   touch-action: none;
@@ -10939,9 +11096,14 @@ body:has(.android-app),
 @media (prefers-reduced-motion: reduce) {
   .mobile-library-action-sheet,
   .mobile-queue-sheet,
+  .mobile-playlist-sheet,
   .mobile-sleep-timer-sheet,
   .mobile-control-sheet,
   .mobile-action-sheet {
+    transition: none;
+  }
+  .mobile-queue-row,
+  .mobile-queue-row.swipe-releasing {
     transition: none;
   }
 }
@@ -12942,6 +13104,7 @@ body:has(.android-app),
   }
   .android-app .mobile-library-action-sheet,
   .android-app .mobile-queue-sheet,
+  .android-app .mobile-playlist-sheet,
   .android-app .mobile-sleep-timer-sheet,
   .android-app .mobile-control-sheet,
   .android-app .mobile-equalizer-sheet {
@@ -12981,6 +13144,11 @@ body:has(.android-app),
   }
   .android-app .mobile-queue-sheet {
     width: min(820px, 100%);
+    overflow: hidden;
+    padding: 3px 14px max(env(safe-area-inset-bottom), 10px);
+  }
+  .android-app .mobile-playlist-sheet {
+    width: min(620px, 100%);
     overflow: hidden;
     padding: 3px 14px max(env(safe-area-inset-bottom), 10px);
   }

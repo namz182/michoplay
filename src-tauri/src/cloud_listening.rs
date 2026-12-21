@@ -111,7 +111,7 @@ pub(crate) fn initialize(app: &AppHandle, directory: &Path) -> Result<(), String
     std::thread::spawn(move || {
         let mut pending = Vec::new();
         while let Ok(write) = receiver.recv() {
-            let mut notify = false;
+            let notify;
             match write {
                 Write::Save(event, finalized) => { notify = finalized; pending.push((event, finalized)); }
                 Write::Barrier(ack) => { let _ = ack.send(drain(&worker, &mut pending)); continue; }

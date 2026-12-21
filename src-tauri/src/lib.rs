@@ -811,6 +811,8 @@ struct PlayerCore {
     shuffle: bool,
     repeat_mode: String,
     autoplay: bool,
+    /// Collection order captured before shuffling, so turning shuffle off restores it.
+    unshuffled_queue: Vec<u64>,
     priority_queue: Vec<u64>,
     sleep_timer_deadline: Option<SystemTime>,
     sleep_timer_at_track_end: bool,
@@ -844,6 +846,7 @@ struct PendingMediaActions {
     actions: Vec<String>,
 }
 
+#[cfg(target_os = "android")]
 #[derive(Deserialize)]
 struct PendingShortcut {
     action: Option<String>,
@@ -2569,6 +2572,10 @@ impl PlayerCore {
     }
 
     fn shuffle_upcoming(&mut self) {
+        // Remember the collection order once, so repeated shuffles still unwind to it.
+        if self.unshuffled_queue.is_empty() {
+            self.unshuffled_queue = self.queue.clone();
+        }
         let start = self
             .current_queue_index
             .map(|index| index + 1)
@@ -2600,6 +2607,36 @@ impl PlayerCore {
         self.priority_queue.clear();
     }
 
+    /// Puts the queue back in collection order, leaving the current song playing.
+    fn restore_queue_order(&mut self) {
+        let remembered = std::mem::take(&mut self.unshuffled_queue);
+        if remembered.is_empty() {
+            return;
+        }
+        let current_id = self
+            .current_queue_index
+            .and_then(|index| self.queue.get(index))
+            .copied();
+        let queued = self.queue.iter().copied().collect::<HashSet<_>>();
+        let mut restored = remembered
+            .into_iter()
+            .filter(|id| queued.contains(id))
+            .collect::<Vec<_>>();
+        // Songs queued after the shuffle started keep their current relative order.
+        let restored_set = restored.iter().copied().collect::<HashSet<_>>();
+        let added = self
+            .queue
+            .iter()
+            .copied()
+            .filter(|id| !restored_set.contains(id))
+            .collect::<Vec<_>>();
+        restored.extend(added);
+        self.queue = restored;
+        self.current_queue_index =
+            current_id.and_then(|id| self.queue.iter().position(|queued| *queued == id));
+        self.priority_queue.clear();
+    }
+
     fn next_index(&self, current: usize) -> Option<usize> {
         if let Some(id) = self.priority_queue.first() {
             if let Some(index) = self.queue.iter().position(|queued| queued == id) {
@@ -2613,6 +2650,25 @@ impl PlayerCore {
         } else {
             None
         }
+    }
+
+    /// The song that should take over when `removed` leaves the queue mid-playback.
+    fn next_track_after(&self, index: usize, removed: u64) -> Option<u64> {
+        if let Some(id) = self
+            .priority_queue
+            .iter()
+            .find(|id| **id != removed && self.queue.contains(id))
+        {
+            return Some(*id);
+        }
+        let total = self.queue.len();
+        (1..=total)
+            .filter_map(|step| match index + step {
+                position if position < total => self.queue.get(position).copied(),
+                position if self.repeat_mode == "all" => self.queue.get(position - total).copied(),
+                _ => None,
+            })
+            .find(|id| *id != removed)
     }
 
     fn remove_unplayable_queue_item(&mut self, index: usize) {
@@ -4237,7 +4293,7 @@ fn spotify_json_from_script(script: &str) -> Option<serde_json::Value> {
 fn spotify_client_version_from_html(html: &str) -> Option<String> {
     let marker = "id=\"appServerConfig\"";
     let marker_start = html.find(marker)?;
-    let tag_start = html[..marker_start].rfind("<script")?;
+    let _tag_start = html[..marker_start].rfind("<script")?;
     let tag_end = marker_start + marker.len() + html[marker_start + marker.len()..].find('>')?;
     let script_end = tag_end + 1 + html[tag_end + 1..].find("</script>")?;
     spotify_json_from_script(&html[tag_end + 1..script_end])?
@@ -6134,11 +6190,14 @@ async fn library_delete_track(
         .0
         .lock()
         .map_err(|_| "The library is unavailable.".to_owned())?;
-    let playing_track = core
-        .current_queue_index
+    let playing_index = core.current_queue_index;
+    let playing_track = playing_index
         .and_then(|index| core.queue.get(index))
         .copied();
-    if playing_track == Some(track_id) {
+    // Deleting the current song hands playback to the rest of the queue.
+    let successor = if playing_track == Some(track_id) {
+        let resume = core.is_playing;
+        let successor = playing_index.and_then(|index| core.next_track_after(index, track_id));
         core.track_listening();
         core.replay.finish(false);
         core.cloud_listening.finish();
@@ -6149,8 +6208,20 @@ async fn library_delete_track(
         core.is_playing = false;
         core.resume_after_interruption = false;
         core.current_queue_index = None;
+        successor.map(|id| (id, resume))
+    } else {
+        None
+    };
+    let views = core.replace_library(roots, tracks);
+    if let Some((id, resume)) = successor {
+        if let Some(index) = core.queue.iter().position(|queued| *queued == id) {
+            // A broken successor should not block the delete from reporting success.
+            if core.play_queue_index(index).is_ok() && !resume {
+                let _ = core.set_playing(false);
+            }
+        }
     }
-    Ok(core.replace_library(roots, tracks))
+    Ok(views)
 }
 
 #[cfg_attr(target_os = "android", tauri::command(async))]
@@ -6216,9 +6287,11 @@ fn player_play_collection(
         .ok_or_else(|| "Choose a song in this collection.".to_owned())?;
     let previous_queue = std::mem::replace(&mut core.queue, track_ids);
     let previous_priority_queue = std::mem::take(&mut core.priority_queue);
+    let previous_unshuffled_queue = std::mem::take(&mut core.unshuffled_queue);
     if let Err(error) = core.play_queue_index(start) {
         core.queue = previous_queue;
         core.priority_queue = previous_priority_queue;
+        core.unshuffled_queue = previous_unshuffled_queue;
         return Err(error);
     }
     if core.shuffle {
@@ -6364,7 +6437,9 @@ fn player_toggle_shuffle(state: State<'_, AppState>) -> Result<(), String> {
         .0
         .lock()
         .map_err(|_| "The player is unavailable.".to_owned())?;
-    if !core.shuffle {
+    if core.shuffle {
+        core.restore_queue_order();
+    } else {
         core.shuffle_upcoming();
     }
     core.shuffle = !core.shuffle;
@@ -7274,6 +7349,55 @@ mod tests {
         assert_eq!(core.priority_queue, vec![4]);
         assert_eq!(core.next_index(0), Some(1));
         assert_eq!(core.snapshot().queue, vec![4, 2, 3]);
+    }
+
+    #[test]
+    fn shuffle_reorders_upcoming_songs_and_unwinds_to_collection_order() {
+        let mut core = library();
+        core.shuffle_upcoming();
+        core.shuffle = true;
+        assert_eq!(core.queue[0], 1, "the playing song keeps its position");
+        assert_ne!(core.queue, vec![1, 2, 3, 4], "upcoming songs are reordered");
+        assert_eq!(
+            core.queue.iter().copied().collect::<HashSet<_>>(),
+            HashSet::from([1, 2, 3, 4]),
+        );
+
+        // A second shuffle still unwinds to the original collection order.
+        core.shuffle_upcoming();
+        core.restore_queue_order();
+        core.shuffle = false;
+        assert_eq!(core.queue, vec![1, 2, 3, 4]);
+        assert_eq!(core.current_queue_index, Some(0));
+    }
+
+    #[test]
+    fn restoring_order_follows_the_current_song_and_keeps_later_additions() {
+        let mut core = library();
+        core.current_queue_index = Some(0);
+        // Song 4 was queued after shuffling, so it is not part of the collection order.
+        core.queue = vec![2, 4, 3, 1];
+        core.unshuffled_queue = vec![1, 2, 3];
+        core.queue_remove(2).unwrap();
+        assert_eq!(core.queue, vec![2, 4, 3]);
+        core.restore_queue_order();
+        assert_eq!(core.queue, vec![2, 3, 4]);
+        assert_eq!(core.current_queue_index, Some(0), "song 2 is still playing");
+        assert!(core.unshuffled_queue.is_empty());
+    }
+
+    #[test]
+    fn next_track_after_skips_the_removed_song() {
+        let mut core = library();
+        assert_eq!(core.next_track_after(0, 1), Some(2));
+        assert_eq!(core.next_track_after(3, 4), None, "repeat is off");
+        core.repeat_mode = "all".to_owned();
+        assert_eq!(core.next_track_after(3, 4), Some(1), "repeat wraps around");
+        core.queue = vec![4];
+        assert_eq!(core.next_track_after(0, 4), None, "nothing is left to play");
+        core.queue = vec![1, 2, 3, 4];
+        core.priority_queue = vec![4, 3];
+        assert_eq!(core.next_track_after(0, 4), Some(3), "play next still wins");
     }
 
     #[test]

@@ -464,6 +464,11 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const playlistSubmenuRef = useRef<HTMLDivElement>(null);
   const [playlistSubmenu, setPlaylistSubmenu] = useState(false);
   const [playlistSearch, setPlaylistSearch] = useState("");
+  /** Mobile replaces the nested submenu with its own sheet. */
+  const [playlistPicker, setPlaylistPicker] = useState<Track | null>(null);
+  const [playlistUsage, setPlaylistUsage] = useState<Record<string, number>>(
+    () => stored("playlist-usage", {}),
+  );
   const [appMenu, setAppMenu] = useState(false);
   const [playlistActionsOpen, setPlaylistActionsOpen] = useState(false);
   const [playlistDownloadBusy, setPlaylistDownloadBusy] = useState<string | null>(null);
@@ -535,6 +540,21 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     timer: number | null;
   } | null>(null);
   const mobileQueueListRef = useRef<HTMLDivElement>(null);
+  const [mobileQueueSwipe, setMobileQueueSwipe] = useState<{
+    index: number;
+    offset: number;
+    width: number;
+    releasing: boolean;
+  } | null>(null);
+  const mobileQueueSwipeRef = useRef<{
+    index: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    width: number;
+    /** Undecided until the gesture commits to one direction. */
+    axis: "undecided" | "horizontal" | "vertical";
+  } | null>(null);
   const [mobileSleepTimerOpen, setMobileSleepTimerOpen] = useState(false);
   const [addSongsPlaylistId, setAddSongsPlaylistId] = useState<string | null>(
     null,
@@ -585,6 +605,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const playbackRestoreComplete = useRef(false);
   const lastPlaybackSaveAt = useRef(0);
   const latestPlayerSnapshot = useRef<PlayerSnapshot>(initialPlayer);
+  const tracksRef = useRef<Track[]>(initialTracks);
+  const hiddenTrackIdsRef = useRef<number[]>([]);
+  tracksRef.current = tracks;
+  hiddenTrackIdsRef.current = hiddenTrackIds;
   const youtubeSearchCache = useRef(
     new Map<
       string,
@@ -877,6 +901,30 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     try {
       await action();
       setPlayer(await api.state());
+      setMessage("");
+    } catch (error) {
+      setMessage(String(error));
+    }
+  }, []);
+  /**
+   * Shuffle has two readers — the transport controls and each collection's own
+   * toggle — so every flip writes the native result back to the collection that
+   * owns the queue. Otherwise the remembered preference reapplies itself the
+   * next time that collection starts and shuffle appears to turn itself on.
+   */
+  const toggleShuffle = useCallback(async () => {
+    try {
+      await api.shuffle();
+      const state = await api.state();
+      latestPlayerSnapshot.current = state;
+      setPlayer(state);
+      const source = playbackSourceRef.current;
+      if (source && state.currentTrackId !== null)
+        setCollectionShuffle((prior) =>
+          prior[source] === state.shuffle
+            ? prior
+            : { ...prior, [source]: state.shuffle },
+        );
       setMessage("");
     } catch (error) {
       setMessage(String(error));
@@ -1505,7 +1553,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         if (tracks.length) void run(api.next);
       } else if (modified && !event.altKey && event.shiftKey && key === "s") {
         event.preventDefault();
-        if (tracks.length) void run(api.shuffle);
+        if (tracks.length) void toggleShuffle();
       } else if (modified && !event.altKey && !event.shiftKey && key === "r") {
         event.preventDefault();
         if (tracks.length) void run(api.repeat);
@@ -1589,7 +1637,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       );
     };
     const flushPlaybackSession = () => {
-      if (!playbackRestoreComplete.current || tracks.length === 0) return;
+      if (!playbackRestoreComplete.current || tracksRef.current.length === 0) return;
       savePlaybackSession(latestPlayerSnapshot.current);
     };
     const onVisibilityChange = () => {
@@ -1604,15 +1652,17 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       try {
         let state = await api.state();
         if (!active) return;
-        if (!playbackRestoreStarted.current && tracks.length > 0) {
+        if (!playbackRestoreStarted.current && tracksRef.current.length > 0) {
           playbackRestoreStarted.current = true;
           const saved = stored<SavedPlaybackSession | null>(
             "playback-session",
             null,
           );
+          const currentTracks = tracksRef.current;
+          const hiddenSet = new Set(hiddenTrackIdsRef.current);
           const available = new Set(
-            tracks
-              .filter((track) => !hiddenTrackIds.includes(track.id))
+            currentTracks
+              .filter((track) => !hiddenSet.has(track.id))
               .map((track) => track.id),
           );
           const queue = [
@@ -1662,7 +1712,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       window.removeEventListener("pagehide", flushPlaybackSession);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [tracks, hiddenTrackIds]);
+  }, []);
   useEffect(() => {
     saveStoredData("library-roots", JSON.stringify(roots));
   }, [roots]);
@@ -1738,7 +1788,18 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     saveStoredData("playlists", JSON.stringify(playlists));
   }, [playlists]);
   useEffect(() => {
-    saveStoredData("listening-history", JSON.stringify(listeningHistory));
+    const snapshot = listeningHistory;
+    const write = () => saveStoredData("listening-history", JSON.stringify(snapshot));
+    const timer = window.setTimeout(write, 10_000);
+    const flush = () => { window.clearTimeout(timer); write(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", flush);
+      write();
+    };
   }, [listeningHistory]);
   useEffect(() => {
     let active = true;
@@ -2011,6 +2072,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMobileQueueOpen(false);
+        setPlaylistPicker(null);
         setMenu(null);
         setAppMenu(false);
         setPlaylistActionsOpen(false);
@@ -2037,6 +2099,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         return;
       }
       if (confirmationBusy) return;
+      if (playlistPicker) { setPlaylistPicker(null); return; }
       if (mobileAboutOpen) { setMobileAboutOpen(false); return; }
       if (mobileLibraryActionsOpen) { setMobileLibraryActionsOpen(false); return; }
       if (metadataTrack) { if (!metadataSaving) setMetadataTrack(null); return; }
@@ -2289,6 +2352,95 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       window.clearTimeout(mobileQueueReorderRef.current.timer);
     mobileQueueReorderRef.current = null;
     setMobileQueueReorder(null);
+  }
+  const queueSwipeRemoveThreshold = 0.32;
+  function beginMobileQueueSwipe(
+    event: ReactPointerEvent<HTMLElement>,
+    index: number,
+  ) {
+    if (mobileQueueReorderRef.current) return;
+    mobileQueueSwipeRef.current = {
+      index,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      width: event.currentTarget.getBoundingClientRect().width || 1,
+      axis: "undecided",
+    };
+  }
+  function moveMobileQueueSwipe(event: ReactPointerEvent<HTMLElement>) {
+    const swipe = mobileQueueSwipeRef.current;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - swipe.startX;
+    const deltaY = event.clientY - swipe.startY;
+    if (swipe.axis === "undecided") {
+      if (Math.abs(deltaY) > 10 && Math.abs(deltaY) >= Math.abs(deltaX)) {
+        swipe.axis = "vertical";
+        return;
+      }
+      if (Math.abs(deltaX) <= 12 || Math.abs(deltaX) < Math.abs(deltaY) * 1.3)
+        return;
+      swipe.axis = "horizontal";
+      // The sheet must not follow a sideways gesture, nor swallow the release.
+      cancelMobileSheetDrag("queue");
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    if (swipe.axis !== "horizontal") return;
+    setMobileQueueSwipe({
+      index: swipe.index,
+      offset: deltaX,
+      width: swipe.width,
+      releasing: false,
+    });
+  }
+  function finishMobileQueueSwipe(event: ReactPointerEvent<HTMLElement>) {
+    const swipe = mobileQueueSwipeRef.current;
+    mobileQueueSwipeRef.current = null;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    if (swipe.axis !== "horizontal") return;
+    // A committed swipe must not also register as a tap on the song.
+    mobileSheetSuppressClick.current = true;
+    window.setTimeout(() => {
+      mobileSheetSuppressClick.current = false;
+    }, 0);
+    const travelled = event.clientX - swipe.startX;
+    if (Math.abs(travelled) < swipe.width * queueSwipeRemoveThreshold) {
+      setMobileQueueSwipe({
+        index: swipe.index,
+        offset: 0,
+        width: swipe.width,
+        releasing: true,
+      });
+      window.setTimeout(
+        () =>
+          setMobileQueueSwipe((current) =>
+            current?.index === swipe.index ? null : current,
+          ),
+        220,
+      );
+      return;
+    }
+    setMobileQueueSwipe({
+      index: swipe.index,
+      offset: Math.sign(travelled) * swipe.width,
+      width: swipe.width,
+      releasing: true,
+    });
+    navigator.vibrate?.(10);
+    window.setTimeout(() => {
+      void run(() => api.queueRemove(swipe.index));
+      setMobileQueueSwipe((current) =>
+        current?.index === swipe.index ? null : current,
+      );
+    }, 170);
+  }
+  function cancelMobileQueueSwipe() {
+    const swipe = mobileQueueSwipeRef.current;
+    mobileQueueSwipeRef.current = null;
+    if (!swipe) return;
+    setMobileQueueSwipe((current) =>
+      current?.index === swipe.index ? null : current,
+    );
   }
   function beginMetadataSheetDrag(event: ReactPointerEvent<HTMLElement>) {
     const target = event.target;
@@ -3490,6 +3642,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   );
   const currentPageSource = pageSourceId(page);
   const collectionHasCurrent = playbackSource === currentPageSource && player.currentTrackId !== null;
+  const collectionShuffleActive = collectionHasCurrent
+    ? player.shuffle
+    : (collectionShuffle[currentPageSource] ?? false);
   const collectionPlayer = useMemo(() => collectionHasCurrent ? player : {
     ...player, currentTrackId: null, isPlaying: false,
   }, [player, collectionHasCurrent]);
@@ -3922,10 +4077,16 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     }
   };
   const shuffleCollection = () => {
-    const next = !collectionShuffle[currentPageSource];
-    setCollectionShuffle((prior) => ({ ...prior, [currentPageSource]: next }));
-    // Update native shuffle only when this collection owns the current queue.
-    if (collectionHasCurrent && player.shuffle !== next) void run(api.shuffle);
+    // The live player wins while this collection owns the queue; toggling it
+    // there also records the preference for the next time it starts.
+    if (collectionHasCurrent) {
+      void toggleShuffle();
+      return;
+    }
+    setCollectionShuffle((prior) => ({
+      ...prior,
+      [currentPageSource]: !collectionShuffleActive,
+    }));
   };
   function openTrackMenu(track: Track, event: MouseEvent) {
     event.preventDefault();
@@ -4542,6 +4703,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       };
       setPlaylists((prior) => [...prior, playlist]);
       void createCloudPlaylist(playlist);
+      rememberPlaylistUse(playlist.id);
       if (!dialog.target) {
         navigate({
           section: "Playlists",
@@ -4561,9 +4723,38 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       ),
     );
     if (isNewTrack) void addCloudPlaylistTrack(playlist, track, playlist.trackIds.length, discovery);
+    rememberPlaylistUse(playlist.id);
     setMenu(null);
-    showToast(`Added to ${playlist.name}.`);
+    setPlaylistPicker(null);
+    setPlaylistSubmenu(false);
+    setPlaylistSearch("");
+    showToast(
+      isNewTrack
+        ? `Added to ${playlist.name}.`
+        : `“${track.title}” is already in ${playlist.name}.`,
+    );
   }
+  function rememberPlaylistUse(playlistId: string) {
+    setPlaylistUsage((prior) => {
+      const next = { ...prior, [playlistId]: Date.now() };
+      saveStoredData("playlist-usage", JSON.stringify(next));
+      return next;
+    });
+  }
+  /** The playlists you add to most recently are the ones you reach for again. */
+  const matchingPlaylists = useMemo(() => {
+    const term = playlistSearch.trim().toLocaleLowerCase();
+    return [...playlists]
+      .sort(
+        (left, right) =>
+          (playlistUsage[right.id] ?? 0) - (playlistUsage[left.id] ?? 0) ||
+          left.name.localeCompare(right.name, undefined, {
+            numeric: true,
+            sensitivity: "base",
+          }),
+      )
+      .filter((item) => !term || item.name.toLocaleLowerCase().includes(term));
+  }, [playlists, playlistUsage, playlistSearch]);
   function openDetail(
     section: Section,
     kind: Detail["kind"],
@@ -5983,8 +6174,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                               )}
                             </button>
                             <button
-                              className={`round-button shuffle-control ${collectionShuffle[currentPageSource] ? "active" : ""}`}
+                              className={`round-button shuffle-control ${collectionShuffleActive ? "active" : ""}`}
                               aria-label="Shuffle"
+                              aria-pressed={collectionShuffleActive}
                               disabled={!visibleTracks.length}
                               onClick={shuffleCollection}
                             >
@@ -6782,7 +6974,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
               layout="bar"
               player={player}
               disabled={!tracks.length}
-              onShuffle={() => void run(api.shuffle)}
+              onShuffle={() => void toggleShuffle()}
               onPrevious={() => void run(api.previous)}
               onToggle={() =>
                 void run(
@@ -7030,7 +7222,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   <TransportControls
                     layout="full"
                     player={player}
-                    onShuffle={() => void run(api.shuffle)}
+                    onShuffle={() => void toggleShuffle()}
                     onPrevious={() => void run(api.previous)}
                     onToggle={() =>
                       void run(
@@ -7716,7 +7908,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     <button
                       className={`shuffle-control ${player.shuffle ? "active" : ""}`}
                       aria-label="Shuffle"
-                      onClick={() => void run(api.shuffle)}
+                      onClick={() => void toggleShuffle()}
                     >
                       <Shuffle size={22} />
                     </button>
@@ -8020,6 +8212,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   (reorder.from < reorder.to
                     ? index > reorder.from && index <= reorder.to
                     : index >= reorder.to && index < reorder.from);
+                const swipe =
+                  mobileQueueSwipe?.index === index ? mobileQueueSwipe : null;
                 const rowStyle = {
                   "--queue-drag-offset": dragged
                     ? `${reorder.offset}px`
@@ -8027,17 +8221,35 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   "--queue-shift-y": shifting
                     ? `${reorder.from < reorder.to ? -60 : 60}px`
                     : "0px",
+                  "--queue-swipe-x": `${swipe?.offset ?? 0}px`,
+                  "--queue-swipe-progress": swipe
+                    ? Math.min(
+                        1,
+                        Math.abs(swipe.offset) /
+                          (swipe.width * queueSwipeRemoveThreshold),
+                      )
+                    : 0,
                 } as CSSProperties;
                 return track ? (
                   <div
-                    className={`mobile-queue-row ${dragged ? "dragging" : ""} ${reorder?.to === index && reorder.from !== index ? "drop-target" : ""}`}
+                    className={`mobile-queue-row ${dragged ? "dragging" : ""} ${reorder?.to === index && reorder.from !== index ? "drop-target" : ""} ${swipe ? (swipe.releasing ? "swipe-releasing" : "swiping") : ""} ${swipe && swipe.offset !== 0 ? (swipe.offset < 0 ? "swipe-left" : "swipe-right") : ""}`}
                     style={rowStyle}
                     data-queue-index={index}
                     key={id}
                   >
+                    <span className="mobile-queue-swipe-hint" aria-hidden="true">
+                      <Trash2 size={18} />
+                      <Trash2 size={18} />
+                    </span>
                     <button
                       className="mobile-queue-song"
                       onClick={() => void run(() => api.play(id))}
+                      onPointerDown={(event) =>
+                        beginMobileQueueSwipe(event, index)
+                      }
+                      onPointerMove={moveMobileQueueSwipe}
+                      onPointerUp={finishMobileQueueSwipe}
+                      onPointerCancel={cancelMobileQueueSwipe}
                     >
                       <Cover
                         className="mobile-queue-cover"
@@ -8071,6 +8283,15 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                             }
                           >
                             <ChevronDown size={16} />
+                          </button>
+                          <button
+                            className="mobile-queue-remove"
+                            aria-label={`Remove ${track.title} from the queue`}
+                            onClick={() =>
+                              void run(() => api.queueRemove(index))
+                            }
+                          >
+                            <Trash2 size={16} />
                           </button>
                         </>
                       )}
@@ -8113,7 +8334,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             <div className="mobile-queue-tools">
               <button
                 className={`shuffle-control ${player.shuffle ? "active" : ""}`}
-                onClick={() => void run(api.shuffle)}
+                onClick={() => void toggleShuffle()}
               >
                 <Shuffle size={22} />
                 <span>Shuffle</span>
@@ -8220,6 +8441,105 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           </section>
         </div>
       )}
+      {isAndroid && playlistPicker && (
+        <div
+          className="mobile-sheet-layer"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) setPlaylistPicker(null);
+          }}
+        >
+          <section
+            className="mobile-playlist-sheet"
+            style={mobileSheetStyle("playlists")}
+            onPointerCancel={() => cancelMobileSheetDrag("playlists")}
+            onClickCapture={captureMobileSheetClick}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add to playlist"
+          >
+            <div
+              className="mobile-sheet-handle"
+              role="presentation"
+              onPointerDown={(event) =>
+                beginMobileSheetDrag(event, "playlists")
+              }
+              onPointerMove={(event) => moveMobileSheetDrag(event, "playlists")}
+              onPointerUp={() =>
+                finishMobileSheetDrag("playlists", () =>
+                  setPlaylistPicker(null),
+                )
+              }
+              onPointerCancel={() => cancelMobileSheetDrag("playlists")}
+            />
+            <div className="mobile-playlist-heading">
+              <div>
+                <h2>Add to playlist</h2>
+                <small>{playlistPicker.title}</small>
+              </div>
+              <button
+                className="mobile-close-sheet"
+                aria-label="Close add to playlist"
+                onClick={() => setPlaylistPicker(null)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            {playlists.length > 6 && (
+              <label className="playlist-find">
+                <Search size={16} />
+                <input
+                  placeholder="Find a playlist"
+                  aria-label="Find a playlist"
+                  value={playlistSearch}
+                  onChange={(event) => setPlaylistSearch(event.target.value)}
+                />
+              </label>
+            )}
+            <button
+              className="mobile-playlist-new"
+              onClick={() => {
+                const track = playlistPicker;
+                setPlaylistPicker(null);
+                newPlaylist(track);
+              }}
+            >
+              <Plus size={18} />
+              New playlist
+            </button>
+            <div className="mobile-playlist-options">
+              {matchingPlaylists.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => addToPlaylist(item, playlistPicker)}
+                >
+                  <ListMusic size={18} />
+                  <span>
+                    <strong>{item.name}</strong>
+                    <small>
+                      {playlistSongCount(item)}{" "}
+                      {playlistSongCount(item) === 1 ? "song" : "songs"}
+                    </small>
+                  </span>
+                  {item.trackIds.includes(playlistPicker.id) && (
+                    <Check size={17} className="mobile-playlist-added" />
+                  )}
+                </button>
+              ))}
+              {!playlists.length && (
+                <p className="mobile-queue-empty">
+                  Create your first playlist above.
+                </p>
+              )}
+              {Boolean(playlists.length) &&
+                !matchingPlaylists.length && (
+                  <p className="mobile-queue-empty">
+                    No playlists match “{playlistSearch.trim()}”.
+                  </p>
+                )}
+            </div>
+          </section>
+        </div>
+      )}
       {menu &&
         createPortal(
           <>
@@ -8292,14 +8612,25 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 <Share2 size={15} />
                 Share song
               </button>
+              {isAndroid ? (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    const track = menu.track;
+                    setMenu(null);
+                    setPlaylistSearch("");
+                    setPlaylistPicker(track);
+                  }}
+                >
+                  <Plus size={15} />
+                  Add to playlist
+                  <ChevronRight size={14} className="menu-arrow" />
+                </button>
+              ) : (
               <div
                 className="playlist-menu-wrap"
-                onMouseEnter={() => {
-                  if (!isAndroid) setPlaylistSubmenu(true);
-                }}
-                onMouseLeave={() => {
-                  if (!isAndroid) setPlaylistSubmenu(false);
-                }}
+                onMouseEnter={() => setPlaylistSubmenu(true)}
+                onMouseLeave={() => setPlaylistSubmenu(false)}
                 onBlur={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget))
                     setPlaylistSubmenu(false);
@@ -8308,9 +8639,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 <button
                   role="menuitem"
                   aria-expanded={playlistSubmenu}
-                  onClick={() =>
-                    setPlaylistSubmenu(isAndroid ? !playlistSubmenu : true)
-                  }
+                  onClick={() => setPlaylistSubmenu(true)}
                 >
                   <Plus size={15} />
                   Add to playlist
@@ -8339,21 +8668,15 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     </button>
                     <div className="menu-separator" />
                     <div className="playlist-options">
-                      {playlists
-                        .filter((item) =>
-                          item.name
-                            .toLocaleLowerCase()
-                            .includes(playlistSearch.toLocaleLowerCase()),
-                        )
-                        .map((item) => (
-                          <button
-                            key={item.id}
-                            onClick={() => addToPlaylist(item, menu.track)}
-                          >
-                            <ListMusic size={15} />
-                            {item.name}
-                          </button>
-                        ))}
+                      {matchingPlaylists.map((item) => (
+                        <button
+                          key={item.id}
+                          onClick={() => addToPlaylist(item, menu.track)}
+                        >
+                          <ListMusic size={15} />
+                          {item.name}
+                        </button>
+                      ))}
                     </div>
                     {!playlists.length && (
                       <p>Create your first playlist above.</p>
@@ -8361,6 +8684,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   </div>
                 )}
               </div>
+              )}
               {selectedPlaylist && (
                 <button
                   role="menuitem"
