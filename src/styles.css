@@ -522,7 +522,6 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.profile-menu-backdrop{position:fixed;z-index:1190;inset:0;width:100%;height:100%;border:0;background:rgba(0,0,0,.56)}
 .profile-menu-chevron { transition: transform 150ms ease; }
 .profile-menu-chevron.is-open { transform: rotate(180deg); }
 .profile-menu-settings { padding: 2px 0 5px; border-top: 1px solid #3c3c3c; border-bottom: 1px solid #3c3c3c; background: #202020; }
@@ -7605,7 +7604,7 @@ body:has(.android-app),
   gap: 10px;
 }
 .android-app .mobile-header{flex-basis:58px;gap:8px;padding-inline:14px}
-.android-app .mobile-header:has(.profile-menu-mobile-sidebar){z-index:1201}
+.android-app .mobile-header:has(.profile-menu-mobile-popover){z-index:1201}
 .android-app .mobile-header-title{gap:8px}
 .android-app .mobile-header-title .brand-mark{width:30px;height:30px;flex-basis:30px}
 .android-app .mobile-header-title .brand-mark svg{width:16px;height:16px}
@@ -13345,59 +13344,81 @@ body:has(.android-app),
 .cloud-row-cover{width:36px;height:36px;flex:0 0 36px;border-radius:5px;object-fit:cover}
 .cloud-library-row .track-number:disabled,.cloud-library-row .track-name:disabled{color:inherit;opacity:1;cursor:default}
 .cloud-library-row .cloud-row-download{display:grid;opacity:1}
-.cloud-library-row .track-actions{justify-content:center}
-.cloud-library-row .track-actions{gap:4px}
-.cloud-row-download-state{min-width:63px;min-height:32px;gap:3px;padding-inline:4px;font-size:9px}
-
-/* Mobile profile drawer: left-side sheet with breathing room around each action. */
-.profile-menu-mobile-sidebar{
-  position:fixed;z-index:1200;top:0;right:auto;bottom:0;left:0;
-  display:flex;flex-direction:column;width:min(420px,calc(100vw - 24px));max-width:calc(100vw - 24px);min-width:0;height:100dvh;max-height:100dvh;
-  overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:calc(10px + env(safe-area-inset-top)) 0 calc(16px + env(safe-area-inset-bottom));
-  border:0;border-right:1px solid #383838;border-radius:0 16px 16px 0;background:#202020;
-  box-shadow:18px 0 48px rgba(0,0,0,.45);overscroll-behavior:contain
+/* Keep the download status aligned beside the song actions through every state. */
+.cloud-row-download-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #a9a3b1;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.profile-mobile-account-card{flex:none;margin:8px 12px 12px;overflow:hidden;border-radius:14px;background:#2a2a2a}
-.profile-mobile-account-top{display:flex;min-height:78px;align-items:center;gap:6px;padding:0 24px 0 12px}
-.profile-mobile-account-profile{display:flex;min-width:0;min-height:74px;flex:1;align-items:center;gap:13px;padding:0;border:0;background:transparent;color:#f4f4f4;text-align:left;cursor:pointer}
-.profile-mobile-account-profile>img{width:48px;height:48px;flex:0 0 48px;border:1px solid #494949;border-radius:50%;background:#161616;object-fit:cover}
-.profile-mobile-account-profile>span{display:grid;min-width:0;flex:1;gap:4px}
-.profile-mobile-account-profile strong{max-width:100%;overflow:hidden;font-size:17px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
-.profile-mobile-account-profile small{max-width:100%;overflow:hidden;color:#bcb8bf;font-size:13px;text-overflow:ellipsis;white-space:nowrap}
-.profile-mobile-account-profile>svg{flex:0 0 auto;color:#c2bec5}
-.profile-mobile-account-close{display:grid;width:36px;height:40px;flex:0 0 36px;place-items:center;border:0;border-radius:50%;background:transparent;color:#c9c5cc;cursor:pointer}
-.profile-mobile-account-close:hover{background:#383838;color:#fff}
-.profile-mobile-add-account{display:flex;width:100%;min-height:56px;align-items:center;gap:13px;padding:0 12px 0 10px;border:0;border-top:1px solid #454545;background:transparent;color:#f4f4f4;font:inherit;font-size:16px;font-weight:650;text-align:left;cursor:pointer}
-.profile-mobile-add-account>span{display:grid;width:36px;height:36px;place-items:center;border-radius:50%;background:#3c3c3c;color:#ddd}
-.profile-menu-mobile-sidebar>.profile-menu-sync{flex:none;margin:4px 12px 10px;padding:13px 24px 13px 12px;border:0;border-radius:12px;background:#292929}
-.profile-menu-mobile-sidebar>.profile-menu-sync .profile-menu-sync-copy>span{font-size:12px}
-.profile-menu-mobile-sidebar>.profile-menu-sync .profile-menu-sync-copy time{font-size:14px}
-.profile-menu-mobile-sidebar>.profile-menu-sync .profile-menu-sync-button{min-height:40px;padding:0 12px;font-size:12px}
-.profile-menu-mobile-sidebar>button[role="menuitem"]{box-sizing:border-box;flex:none;min-height:56px;justify-content:flex-start;gap:16px;margin:1px 12px;width:calc(100% - 24px);max-width:calc(100% - 24px);padding:0 30px 0 13px;border-radius:11px;font-size:16px}
-.profile-menu-mobile-sidebar>button[role="menuitem"]:hover{background:#303030}
-.profile-menu-mobile-sidebar>button[role="menuitem"]>svg:first-child{width:21px;height:21px;flex:0 0 21px;color:#e2dfe5}
-.profile-menu-mobile-sidebar>button[role="menuitem"]>span{flex:1}
-.profile-menu-mobile-sidebar>button[role="menuitem"]>svg:last-child:not(:first-child){margin-left:auto}
-.profile-menu-mobile-sidebar .profile-menu-settings{flex:none;margin:0 12px 8px;overflow:hidden;border:0;border-radius:11px;background:#292929}
-.profile-menu-mobile-sidebar .profile-menu-settings>button{width:100%;min-width:0;min-height:48px;padding:0 30px 0 18px;font-size:14px}
-.profile-menu-mobile-sidebar .profile-menu-settings>button>span:first-child{min-width:0;overflow-wrap:anywhere}
-.profile-menu-mobile-sidebar .profile-menu-rule{flex:none;height:1px;margin:auto 0 8px;background:#414141}
-.profile-menu-mobile-sidebar>.profile-menu-rule+button[role="menuitem"]{margin-bottom:4px}
-.profile-menu-mobile-sidebar .profile-menu-notice{flex:none;margin:8px 16px;color:#ccc}
-.profile-menu-mobile-sidebar .profile-menu-switch.on{background:var(--brand-gradient)}
-.profile-menu-mobile-sidebar .profile-menu-switch{flex:0 0 29px}
+.cloud-row-download-status.is-complete { color: #a7dbb4; }
+.cloud-row-download-action { min-height: 36px; cursor: pointer; }
+.cloud-row-download-action:focus-visible { color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .cloud-row-download-action:hover { color: var(--text); }
+}
+
+/* A single sweep gives feedback while the source or download is starting. */
+.cloud-library-row.cloud-row-resolving {
+  overflow: hidden;
+  border-radius: 5px;
+}
+.cloud-library-row.cloud-row-resolving::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 25%, rgb(255 255 255 / 13%) 50%, transparent 75%);
+  animation: cloud-row-shimmer 1.25s linear infinite;
+}
+@keyframes cloud-row-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-library-row.cloud-row-resolving::after {
+    animation: none;
+    background: rgb(255 255 255 / 5%);
+  }
+}
+
+/* Anchor the same profile menu just beneath the mobile avatar. */
+.profile-menu-mobile-popover {
+  width: min(250px, calc(var(--app-frame-width, 100vw) - 28px));
+  max-height: min(620px, calc(var(--app-frame-height, 100dvh) - 80px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  border-radius: 12px;
+  overscroll-behavior: contain;
+}
+.profile-menu-mobile-popover > button {
+  min-height: 48px;
+  font-size: 14px;
+}
+.profile-menu-mobile-popover .profile-menu-settings > button { min-height: 44px; }
+.profile-menu-mobile-popover .profile-menu-sync {
+  flex-direction: row;
+  align-items: center;
+}
+.profile-menu-mobile-popover .profile-menu-sync-button { min-height: 40px; }
 .cloud-library-row .track-actions{justify-content:flex-end;gap:8px}
-.cloud-library-row .cloud-row-download-state{min-width:66px;min-height:34px;padding-inline:7px;font-size:10px}
+.cloud-library-row .cloud-row-download-status,
+.cloud-library-row .track-actions .cloud-row-download {
+  width: 66px;
+  min-width: 66px;
+  flex: 0 0 66px;
+}
 .cloud-library-row .cloud-row-menu{width:32px;height:34px;flex:0 0 32px;opacity:1}
 .android-app .track-row.cloud-library-row{grid-template-columns:27px minmax(0,1fr) 112px;gap:7px}
 .android-app .cloud-library-row .track-actions{gap:5px}
-.android-app .cloud-library-row .cloud-row-download-state{width:66px;min-width:66px;height:36px;min-height:36px;flex:0 0 66px;padding-inline:5px;font-size:10px}
 .android-app .cloud-library-row .track-actions .cloud-row-menu{width:38px;height:40px;flex:0 0 38px}
 @media(max-width:420px){
-  .profile-menu-mobile-sidebar{width:calc(100vw - 24px);max-width:calc(100vw - 24px)}
-  .profile-mobile-account-profile strong{font-size:16px}
-  .profile-menu-mobile-sidebar>.profile-menu-sync{align-items:center;flex-direction:row}
-  .profile-menu-mobile-sidebar>.profile-menu-sync .profile-menu-sync-button{align-self:center}
   .android-app .track-row.cloud-library-row{grid-template-columns:24px minmax(0,1fr) 104px;gap:5px}
-  .android-app .cloud-library-row .cloud-row-download-state{width:60px;min-width:60px;flex-basis:60px}
+  .android-app .cloud-library-row .cloud-row-download-status,
+  .android-app .cloud-library-row .track-actions .cloud-row-download {width:60px;min-width:60px;flex-basis:60px}
 }

@@ -339,6 +339,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const [backendAuthError, setBackendAuthError] = useState("");
   const [sharedPreview, setSharedPreview] = useState<SharedPreviewState | null>(null);
   const [sharedDownloadBusy, setSharedDownloadBusy] = useState(false);
+  /** The cloud song whose download source is still being resolved, so its row can shimmer. */
+  const [pendingCloudDownload, setPendingCloudDownload] = useState<string | null>(null);
   const sharedPreviewRequest = useRef(0);
   const [seekPreviewMs, setSeekPreviewMs] = useState<number | null>(null);
   const seekCommitTimer = useRef<number | null>(null);
@@ -2713,6 +2715,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   async function downloadSharedSong(song: SharedSongItem) {
     if (sharedDownloadBusy || sharedTrackIsOnDevice(song)) return;
     setSharedDownloadBusy(true);
+    setPendingCloudDownload(songIdentity(song));
     try {
       const result = await findSharedDownload(song);
       if (!result) {
@@ -2725,6 +2728,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       showToast("Couldn’t find a download source. Check your connection and try again.");
     } finally {
       setSharedDownloadBusy(false);
+      setPendingCloudDownload(null);
     }
   }
 
@@ -4162,14 +4166,14 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       signInToBackend();
       return;
     }
-    // Straight to the site, the way Support opens: no access-ticket round trip to
-    // stall on, and the browser session decides what the visitor may see.
     if (!michoplayWebsiteUrl) {
       showToast("The MichoPlay website address is not configured in this build.");
       return;
     }
     try {
-      await openUrl(michoplayWebsiteUrl);
+      const url = new URL("/dashboard", michoplayWebsiteUrl).href;
+      if (isTauri()) await openUrl(url);
+      else window.open(url, "_blank", "noopener,noreferrer");
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Couldn’t open the MichoPlay website.");
     }
@@ -4800,6 +4804,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       cloudSongs={cloudSongsByTrackId}
       downloads={youtubeDownloads}
       cloudDownloadBusy={sharedDownloadBusy}
+      cloudDownloadPending={pendingCloudDownload}
       onDownloadCloudSong={(song) => void downloadSharedSong(song)}
       onCloudDownloadControl={(id, action) => { void controlYoutubeDownload(id, action); }}
       emptyTitle={
@@ -5388,7 +5393,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   syncIssueCount={backendUser ? libraryOutbox.rejected(backendUser.id).length : 0}
                   onReviewSyncIssues={() => setSyncIssuesOpen(true)}
                   syncBusy={backendSyncBusy}
-                  mobileSidebar
+                  mobile
                   onSignIn={signInToBackend}
                   onAccountDashboard={() => void openAccountDashboard()}
                   onSignOut={() => void signOutOfBackend()}

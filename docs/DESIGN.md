@@ -55,6 +55,8 @@ Reuse components and keep interaction patterns consistent across screens. Toolti
 
 - Use 100–200 ms transitions for hover/focus and simple state changes.
 - Keep artwork motion restrained; respect reduced-motion preferences.
+- Cloud song rows shimmer while a download source resolves or its transfer starts. Progress and download states use bare text beside the row actions.
+- Desktop and mobile profiles share an avatar-anchored popover with touch-sized mobile menu items.
 - Show focus rings and tooltips for icon-only actions.
 - Keyboard proposals: Space toggles playback outside text fields; Ctrl/Cmd+K opens search; Ctrl/Cmd+L opens library; media keys are handled natively. Keep shortcuts discoverable and configurable where appropriate.
 

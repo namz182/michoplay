@@ -158,6 +158,7 @@ export function sameYoutubeDownloads(
       return (
         item.id === other.id &&
         item.title === other.title &&
+        item.artist === other.artist &&
         item.url === other.url &&
         item.thumbnail === other.thumbnail &&
         item.isPlaylist === other.isPlaylist &&

@@ -1,9 +1,11 @@
 import { LyricsBadge } from "../../components/LyricsBadge";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
-import { Check, Cloud, Clock3, Download, Heart, LoaderCircle, MoreHorizontal, Pause, Play } from "lucide-react";
+import { Cloud, Clock3, Download, Heart, MoreHorizontal, Pause, Play } from "lucide-react";
 import type { PlayerSnapshot, Track, YoutubeDownload } from "../../lib/api";
+import { songIdentity } from "../../lib/account-sync";
 import { normalizeText } from "../../lib/catalogue-downloads";
+import { cleanDownloadMetadata } from "../../lib/downloads";
 import { Cover } from "../../app/Artwork";
 import { Empty } from "../../components/EmptyState";
 
@@ -39,11 +41,13 @@ type TrackRowsProps = {
   cloudSongs?: Map<number, CloudSongRow>;
   downloads?: YoutubeDownload[];
   cloudDownloadBusy?: boolean;
+  /** Identity of the song whose download source is still being resolved. */
+  cloudDownloadPending?: string | null;
   onDownloadCloudSong?: (song: CloudSongRow) => void;
   onCloudDownloadControl?: (id: string, action: "resume" | "cancel") => void;
 };
 
-function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHeightOverride, playCounts, showPlayCount = false, onPlay, onFavorite, onMenu, emptyTitle, emptyMessage, emptyAction, cloudSongs, downloads = [], cloudDownloadBusy = false, onDownloadCloudSong, onCloudDownloadControl }: TrackRowsProps) {
+function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHeightOverride, playCounts, showPlayCount = false, onPlay, onFavorite, onMenu, emptyTitle, emptyMessage, emptyAction, cloudSongs, downloads = [], cloudDownloadBusy = false, cloudDownloadPending = null, onDownloadCloudSong, onCloudDownloadControl }: TrackRowsProps) {
   const [dismissedPlayControl, setDismissedPlayControl] = useState<number | null>(null);
   const [range, setRange] = useState({ start: 0, end: 80 });
   const listRef = useRef<HTMLDivElement>(null);
@@ -117,17 +121,25 @@ function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHei
         const active = !cloudSong && player.currentTrackId === track.id && player.isPlaying;
         const playCount = playCounts?.get(track.id) ?? 0;
         const playControlDismissed = dismissedPlayControl === track.id;
-        const cloudJobs = cloudSong ? downloads.filter((job) => normalizeText(job.title) === normalizeText(cloudSong.title)) : [];
+        const cloudMetadata = cloudSong ? cleanDownloadMetadata(cloudSong.title, cloudSong.artist, true) : null;
+        const cloudJobs = cloudMetadata ? downloads.filter((job) =>
+          !job.isPlaylist && normalizeText(job.title) === normalizeText(cloudMetadata.title) &&
+          (!job.artist || normalizeText(job.artist) === normalizeText(cloudMetadata.artist)),
+        ) : [];
         const cloudJob = cloudJobs.find((job) => ["queued", "downloading", "paused"].includes(job.status))
           ?? cloudJobs.find((job) => job.status === "completed")
           ?? cloudJobs.find((job) => job.status === "failed");
+        const cloudPending = Boolean(
+          cloudSong && cloudDownloadPending === songIdentity(cloudSong),
+        );
+        const cloudLoading = cloudPending || cloudJob?.status === "queued" || (cloudJob?.status === "downloading" && cloudJob.percent == null);
         const playTrack = () => {
           if (cloudSong) return;
           setDismissedPlayControl(track.id);
           onPlay(track);
         };
         const favorite = favorites.has(track.id);
-        return <div role="row" key={track.id} className={`track-row ${!cloudSong && player.currentTrackId === track.id ? "playing" : ""} ${playControlDismissed ? "suppress-row-play" : ""} ${cloudSong ? "cloud-library-row" : ""}`} style={{ position: "absolute", top: index * rowHeight, left: 0, right: 0, height: rowHeight }} onMouseLeave={() => { if (playControlDismissed) setDismissedPlayControl(null); }} onContextMenu={(event) => onMenu(track, event)}>
+        return <div role="row" key={track.id} className={`track-row ${!cloudSong && player.currentTrackId === track.id ? "playing" : ""} ${playControlDismissed ? "suppress-row-play" : ""} ${cloudSong ? "cloud-library-row" : ""} ${cloudLoading ? "cloud-row-resolving" : ""}`} style={{ position: "absolute", top: index * rowHeight, left: 0, right: 0, height: rowHeight }} onMouseLeave={() => { if (playControlDismissed) setDismissedPlayControl(null); }} onContextMenu={(event) => onMenu(track, event)}>
           <button className="track-number" aria-label={cloudSong ? `${track.title} is saved in the cloud` : `${active ? "Pause" : "Play"} ${track.title}`} disabled={Boolean(cloudSong)} onClick={playTrack}>
             {active ? <span className="playing-animation" aria-label="Playing"><i /><i /><i /></span> : <span className="row-index">{index + 1}</span>}
             {!cloudSong && (active ? <Pause className="row-play" size={15} fill="currentColor" /> : <Play className="row-play" size={15} fill="currentColor" />)}
@@ -143,7 +155,7 @@ function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHei
           <span className="track-artist-cell" role="cell">{track.artist}</span>
           <span className="track-actions" role="cell">
             {cloudSong ? <>
-              <CloudDownloadAction song={cloudSong} job={cloudJob} busy={cloudDownloadBusy} onDownload={onDownloadCloudSong} onControl={onCloudDownloadControl} />
+              <CloudDownloadAction song={cloudSong} job={cloudJob} busy={cloudDownloadBusy} pending={cloudPending} onDownload={onDownloadCloudSong} onControl={onCloudDownloadControl} />
               <button className="row-action menu-trigger cloud-row-menu" aria-label={`Actions for ${track.title}`} title="Song actions" onClick={(event) => onMenu(track, event)}><MoreHorizontal size={17} /></button>
             </> : <button className={`row-action favorite-action ${favorite ? "selected" : ""}`} aria-label={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => onFavorite(track.id)}><Heart size={15} fill={favorite ? "currentColor" : "none"} /></button>}
             {!cloudSong && <span className="track-duration">{time(track.durationMs)}</span>}
@@ -155,22 +167,24 @@ function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHei
   </div>;
 }
 
-function CloudDownloadAction({ song, job, busy, onDownload, onControl }: {
+function CloudDownloadAction({ song, job, busy, pending, onDownload, onControl }: {
   song: CloudSongRow;
   job?: YoutubeDownload;
   busy: boolean;
+  pending?: boolean;
   onDownload?: (song: CloudSongRow) => void;
   onControl?: (id: string, action: "resume" | "cancel") => void;
 }) {
-  if (job?.status === "completed") return <button className="spotify-row-download is-complete cloud-row-download-state" disabled aria-label={`${song.title} downloaded`}><Check size={14} />Downloaded</button>;
+  if (pending) return <span className="cloud-row-download-status" role="status" aria-label={`Preparing to download ${song.title}`}>Preparing…</span>;
+  if (job?.status === "completed") return <span className="cloud-row-download-status is-complete" role="status" aria-label={`${song.title} downloaded`}>Downloaded</span>;
   if (job?.status === "queued" || job?.status === "downloading") {
     const percent = job.percent == null ? null : Math.round(Math.min(100, Math.max(0, job.percent)));
-    return <button className="spotify-row-download cloud-row-download-state" disabled aria-label={`Downloading ${song.title}${percent == null ? "" : ` (${percent}%)`}`}>
-      {percent == null ? <LoaderCircle className="shared-page-spinner" size={14} /> : `${percent}%`}
-    </button>;
+    return <span className="cloud-row-download-status" role="status" aria-label={`Downloading ${song.title}${percent == null ? "" : ` (${percent}%)`}`}>
+      {percent == null ? "Starting…" : `${percent}%`}
+    </span>;
   }
-  if (job?.status === "paused") return <button className="spotify-row-download cloud-row-download-state" aria-label={`Resume ${song.title}`} onClick={() => onControl?.(job.id, "resume")}>Resume</button>;
-  if (job?.status === "failed") return <button className="spotify-row-download cloud-row-download-state" aria-label={`Retry ${song.title}`} onClick={() => onControl?.(job.id, "resume")}>Retry</button>;
+  if (job?.status === "paused") return <button className="cloud-row-download-status cloud-row-download-action" aria-label={`Resume ${song.title}`} onClick={() => onControl?.(job.id, "resume")}>Resume</button>;
+  if (job?.status === "failed") return <button className="cloud-row-download-status cloud-row-download-action" aria-label={`Retry ${song.title}`} onClick={() => onControl?.(job.id, "resume")}>Retry</button>;
   return <button className="row-action cloud-row-download" aria-label={`Download ${song.title}`} title={`Download ${song.title}`} disabled={busy} onClick={() => onDownload?.(song)}><Download size={15} /></button>;
 }
 

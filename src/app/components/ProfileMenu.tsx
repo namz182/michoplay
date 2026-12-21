@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronDown, CircleHelp, ExternalLink, History, LoaderCircle, Plus, RefreshCw, Settings2, ShieldCheck, UserRound, X } from "lucide-react";
+import { ChevronDown, ExternalLink, LoaderCircle, RefreshCw, X } from "lucide-react";
 import { replayApi } from "../../features/replay/service";
 import type { BackendSettings, BackendUser } from "../../lib/backend";
 
@@ -27,7 +27,7 @@ function fallbackAvatar(event: SyntheticEvent<HTMLImageElement>) {
   event.currentTarget.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' fill='%231c2423'/%3E%3Ccircle cx='40' cy='31' r='15' fill='%237e8b86'/%3E%3Cpath d='M12 80c2-19 13-29 28-29s26 10 28 29' fill='%237e8b86'/%3E%3C/svg%3E";
 }
 
-export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, settings = null, authBusy = false, authError = "", lastSyncedAt = null, syncBusy = false, syncError = "", syncIssueCount = 0, mobileSidebar = false, onSignIn, onAccountDashboard, onSignOut, onUpdateSettings, onPrivateSessionChange, onSyncNow, onReviewSyncIssues }: {
+export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, settings = null, authBusy = false, authError = "", lastSyncedAt = null, syncBusy = false, syncError = "", syncIssueCount = 0, mobile = false, onSignIn, onAccountDashboard, onSignOut, onUpdateSettings, onPrivateSessionChange, onSyncNow, onReviewSyncIssues }: {
   onSettings: () => void;
   onRecents: () => void;
   supportUrl: string;
@@ -39,7 +39,7 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
   syncBusy?: boolean;
   syncError?: string;
   syncIssueCount?: number;
-  mobileSidebar?: boolean;
+  mobile?: boolean;
   onSignIn: () => void;
   onAccountDashboard: () => void;
   onSignOut: () => void;
@@ -60,7 +60,6 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const renderMenu = (content: ReactNode) => mobileSidebar ? createPortal(content, document.body) : content;
 
   useEffect(() => {
     if (open) popoverRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
@@ -161,10 +160,10 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
   }
 
   return (
-    <div className={`profile-menu-anchor ${mobileSidebar ? "profile-menu-mobile-anchor" : ""}`} ref={rootRef}>
+    <div className="profile-menu-anchor" ref={rootRef}>
       <button
         ref={triggerRef}
-        className={`profile-avatar-button ${mobileSidebar ? "mobile-profile-avatar-button" : ""}`}
+        className={`profile-avatar-button ${mobile ? "mobile-profile-avatar-button" : ""}`}
         aria-label="Open profile menu"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -172,10 +171,8 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
       >
         <img src={avatarUrl(seed)} alt="" onError={fallbackAvatar} />
       </button>
-      {open && renderMenu(
-        <>
-        {mobileSidebar && <button className="profile-menu-backdrop" aria-label="Close profile sidebar" onClick={() => setOpen(false)} />}
-        <div ref={popoverRef} className={`profile-menu-popover ${mobileSidebar ? "profile-menu-mobile-sidebar" : ""}`} role="menu" aria-label="Profile menu" onKeyDown={(event) => {
+      {open && (
+        <div ref={popoverRef} className={`profile-menu-popover ${mobile ? "profile-menu-mobile-popover" : ""}`} role="menu" aria-label="Profile menu" onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"], [role="menuitemcheckbox"]'));
           const index = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -183,21 +180,6 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
           items[(index + step + items.length) % items.length]?.focus();
           event.preventDefault();
         }}>
-          {mobileSidebar && <div className="profile-mobile-account-card">
-            <div className="profile-mobile-account-top">
-              <button className="profile-mobile-account-profile" role="menuitem" disabled={authBusy} onClick={() => {
-                setOpen(false);
-                if (user) onAccountDashboard();
-                else { setSignInDialogOpen(true); onSignIn(); }
-              }}>
-                <img src={avatarUrl(seed)} alt="" onError={fallbackAvatar} />
-                <span><strong>{user?.name ?? name}</strong><small>{user ? "View account" : "Guest profile"}</small></span>
-                {user && <ExternalLink size={16} />}
-              </button>
-              <button className="profile-mobile-account-close" aria-label="Close profile sidebar" onClick={() => setOpen(false)}><X size={19} /></button>
-            </div>
-            {!user && <button className="profile-mobile-add-account" role="menuitem" onClick={() => { setOpen(false); setSignInDialogOpen(true); onSignIn(); }}><span><Plus size={18} /></span>Add account</button>}
-          </div>}
           {profileEditor ? (
             <div className="profile-editor">
               <div className="profile-menu-heading">
@@ -216,7 +198,7 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
             </div>
           ) : (
             <>
-              {!mobileSidebar && <button role="menuitem" disabled={authBusy} onClick={() => {
+              <button role="menuitem" disabled={authBusy} onClick={() => {
                 if (user) {
                   setOpen(false);
                   onAccountDashboard();
@@ -230,8 +212,8 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
                 <span>{authBusy ? "Connecting account…" : user ? "Account" : "Sign in"}</span>
                 {user && <small>{user.name} · {user.email}</small>}
                 <ExternalLink size={15} />
-              </button>}
-              {user && <div className={`profile-menu-sync ${mobileSidebar ? "profile-mobile-sync" : ""}`}>
+              </button>
+              {user && <div className="profile-menu-sync">
                 <div className="profile-menu-sync-copy">
                   <span>Last synced</span>
                   <time>{lastSyncedAt && Number.isFinite(Date.parse(lastSyncedAt))
@@ -249,13 +231,13 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
                   <ExternalLink size={15} />
                 </button>
               ) : user && syncError && <p className="profile-menu-notice" role="status">{syncError}</p>}
-              <button role="menuitem" onClick={() => setProfileEditor(true)}>{mobileSidebar && <UserRound size={19} />}<span>Profile</span></button>
-              <button role="menuitem" onClick={() => { onRecents(); setOpen(false); }}>{mobileSidebar && <History size={19} />}<span>Recents</span></button>
+              <button role="menuitem" onClick={() => setProfileEditor(true)}><span>Profile</span></button>
+              <button role="menuitem" onClick={() => { onRecents(); setOpen(false); }}><span>Recents</span></button>
               <button role="menuitem" onClick={() => { void openUrl(supportUrl); setOpen(false); }}>
-                {mobileSidebar && <CircleHelp size={19} />}<span>Support</span><ExternalLink size={15} />
+                <span>Support</span><ExternalLink size={15} />
               </button>
               <button role="menuitem" aria-expanded={syncSettingsOpen} onClick={() => setSyncSettingsOpen((value) => !value)}>
-                {mobileSidebar && <ShieldCheck size={19} />}<span>Sync & privacy</span><ChevronDown className={syncSettingsOpen ? "profile-menu-chevron is-open" : "profile-menu-chevron"} size={15} />
+                <span>Sync & privacy</span><ChevronDown className={syncSettingsOpen ? "profile-menu-chevron is-open" : "profile-menu-chevron"} size={15} />
               </button>
               {syncSettingsOpen && <div className="profile-menu-settings" role="group" aria-label="Sync and privacy settings">
                 <button role="menuitemcheckbox" aria-checked={privateSession} onClick={() => void togglePrivateSession()}>
@@ -276,7 +258,7 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
                   </button>
                 </>}
               </div>}
-              <button role="menuitem" onClick={() => { onSettings(); setOpen(false); }}>{mobileSidebar && <Settings2 size={19} />}<span>Settings</span></button>
+              <button role="menuitem" onClick={() => { onSettings(); setOpen(false); }}><span>Settings</span></button>
               {user && <>
                 <div className="profile-menu-rule" />
                 <button role="menuitem" disabled={authBusy} onClick={onSignOut}>Log out</button>
@@ -285,7 +267,6 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
           )}
           {notice && <p className="profile-menu-notice" role="status">{notice}</p>}
         </div>
-        </>
       )}
       {signInDialogOpen && !user && createPortal(
         <div className="profile-auth-overlay" onPointerDown={(event) => {
