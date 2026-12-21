@@ -529,6 +529,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     to: number;
     offset: number;
     active: boolean;
+    rowHeight: number;
   } | null>(null);
   const mobileQueueReorderRef = useRef<{
     from: number;
@@ -537,7 +538,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     active: boolean;
     pointerId: number;
     startY: number;
-    timer: number | null;
+    startScrollTop: number;
+    rowHeight: number;
+    /** Row layout captured when the drag began, in list content coordinates. */
+    slots: { index: number; top: number; height: number }[];
   } | null>(null);
   const mobileQueueListRef = useRef<HTMLDivElement>(null);
   const [mobileQueueSwipe, setMobileQueueSwipe] = useState<{
@@ -1028,7 +1032,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       setScanning(true);
       setMessage("");
       try {
-        const scanned = await api.refresh(folders);
+        // Asking for a refresh means "check the disk", never "trust the cache".
+        const scanned = await api.refresh(folders, true);
         setTracks(scanned);
         setPlayer(await api.state());
         if (youtubeDirectory && folders.includes(youtubeDirectory))
@@ -2240,116 +2245,87 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       260,
     );
   }
+  /**
+   * A dedicated grip reorders on contact — no long press. Row geometry is snapshotted
+   * once at drag start, so the live CSS shifts applied to the other rows can never feed
+   * back into the hit test and make the target oscillate.
+   */
   function beginMobileQueueReorder(
     event: ReactPointerEvent<HTMLButtonElement>,
     index: number,
   ) {
+    const list = mobileQueueListRef.current;
+    if (!list) return;
     event.stopPropagation();
-    const handle = event.currentTarget;
-    const reorder = {
+    event.preventDefault();
+    const slots = Array.from(
+      list.querySelectorAll<HTMLElement>("[data-queue-index]"),
+    ).map((row) => ({
+      index: Number(row.dataset.queueIndex),
+      top: row.offsetTop,
+      height: row.offsetHeight,
+    }));
+    if (!slots.length) return;
+    const rowHeight =
+      slots.find((slot) => slot.index === index)?.height ?? slots[0].height;
+    mobileQueueReorderRef.current = {
       from: index,
       to: index,
       offset: 0,
-      active: false,
+      active: true,
       pointerId: event.pointerId,
       startY: event.clientY,
-      timer: null as number | null,
+      startScrollTop: list.scrollTop,
+      rowHeight,
+      slots,
     };
-    mobileQueueReorderRef.current = reorder;
-    reorder.timer = window.setTimeout(() => {
-      const current = mobileQueueReorderRef.current;
-      if (!current || current.pointerId !== event.pointerId) return;
-      current.active = true;
-      handle.setPointerCapture(event.pointerId);
-      setMobileQueueReorder({
-        from: current.from,
-        to: current.to,
-        offset: current.offset,
-        active: true,
-      });
-      navigator.vibrate?.(12);
-    }, 380);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setMobileQueueReorder({
+      from: index,
+      to: index,
+      offset: 0,
+      active: true,
+      rowHeight,
+    });
+    navigator.vibrate?.(8);
   }
   function moveMobileQueueReorder(event: ReactPointerEvent<HTMLButtonElement>) {
     const reorder = mobileQueueReorderRef.current;
     const list = mobileQueueListRef.current;
-    if (!reorder || reorder.pointerId !== event.pointerId) return;
-    if (!reorder.active) {
-      if (Math.abs(event.clientY - reorder.startY) > 9) {
-        if (reorder.timer !== null) window.clearTimeout(reorder.timer);
-        mobileQueueReorderRef.current = null;
-      }
-      return;
-    }
-    if (!list) return;
+    if (!reorder || !list || reorder.pointerId !== event.pointerId) return;
     const bounds = list.getBoundingClientRect();
-    if (event.clientY < bounds.top + 34) list.scrollTop -= 12;
-    else if (event.clientY > bounds.bottom - 34) list.scrollTop += 12;
-    const rows = Array.from(
-      list.querySelectorAll<HTMLElement>("[data-queue-index]"),
+    if (event.clientY < bounds.top + 40) list.scrollTop -= 10;
+    else if (event.clientY > bounds.bottom - 40) list.scrollTop += 10;
+    // Content coordinates keep the target stable while the list auto-scrolls.
+    const pointerContentY = event.clientY - bounds.top + list.scrollTop;
+    const landing =
+      reorder.slots.find(
+        (slot) => pointerContentY < slot.top + slot.height,
+      ) ?? reorder.slots[reorder.slots.length - 1];
+    reorder.to = Math.max(
+      0,
+      Math.min(reorder.slots.length - 1, landing.index),
     );
-    const targetRow = rows
-      .filter((row) => Number(row.dataset.queueIndex) !== reorder.from)
-      .sort((first, second) => {
-        const firstRect = first.getBoundingClientRect();
-        const secondRect = second.getBoundingClientRect();
-        const firstShift =
-          Number.parseFloat(
-            getComputedStyle(first).getPropertyValue("--queue-shift-y"),
-          ) || 0;
-        const secondShift =
-          Number.parseFloat(
-            getComputedStyle(second).getPropertyValue("--queue-shift-y"),
-          ) || 0;
-        return (
-          Math.abs(
-            event.clientY - (firstRect.top + firstRect.height / 2 - firstShift),
-          ) -
-          Math.abs(
-            event.clientY -
-              (secondRect.top + secondRect.height / 2 - secondShift),
-          )
-        );
-      })[0];
-    let to = reorder.to;
-    if (targetRow) to = Number(targetRow.dataset.queueIndex);
-    else if (rows.length) {
-      const first = rows[0].getBoundingClientRect();
-      const last = rows[rows.length - 1].getBoundingClientRect();
-      if (event.clientY < first.top) to = Number(rows[0].dataset.queueIndex);
-      else if (event.clientY > last.bottom)
-        to = Number(rows[rows.length - 1].dataset.queueIndex);
-    }
-    reorder.to = to;
-    reorder.offset = event.clientY - reorder.startY;
+    reorder.offset =
+      event.clientY - reorder.startY + (list.scrollTop - reorder.startScrollTop);
     setMobileQueueReorder({
       from: reorder.from,
       to: reorder.to,
       offset: reorder.offset,
       active: true,
+      rowHeight: reorder.rowHeight,
     });
   }
   function finishMobileQueueReorder(
     event: ReactPointerEvent<HTMLButtonElement>,
   ) {
     const reorder = mobileQueueReorderRef.current;
-    if (reorder?.timer !== null && reorder?.timer !== undefined)
-      window.clearTimeout(reorder.timer);
     mobileQueueReorderRef.current = null;
     setMobileQueueReorder(null);
-    if (
-      reorder?.active &&
-      reorder.pointerId === event.pointerId &&
-      reorder.from !== reorder.to
-    )
+    if (reorder && reorder.pointerId === event.pointerId && reorder.from !== reorder.to)
       void run(() => api.queueMove(reorder.from, reorder.to));
   }
   function cancelMobileQueueReorder() {
-    if (
-      mobileQueueReorderRef.current?.timer !== null &&
-      mobileQueueReorderRef.current?.timer !== undefined
-    )
-      window.clearTimeout(mobileQueueReorderRef.current.timer);
     mobileQueueReorderRef.current = null;
     setMobileQueueReorder(null);
   }
@@ -2359,6 +2335,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     index: number,
   ) {
     if (mobileQueueReorderRef.current) return;
+    // The sheet captures the pointer on its own root, which would retarget every
+    // later move away from this row. Keep the gesture local, as the drag handle does.
+    event.stopPropagation();
     mobileQueueSwipeRef.current = {
       index,
       pointerId: event.pointerId,
@@ -4094,11 +4073,12 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     openTrackMenuAt(track, rect);
   }
-  function openTrackMenuAt(track: Track, rect: DOMRect) {
+  function openTrackMenuAt(track: Track, rect: DOMRect, queueIndex?: number) {
     setMenu({
       track,
       x: Math.max(8, Math.min(window.innerWidth - 235, rect.right - 225)),
       y: Math.max(8, Math.min(window.innerHeight - 390, rect.bottom + 5)),
+      queueIndex,
     });
     setPlaylistSubmenu(false);
     setPlaylistSearch("");
@@ -4182,11 +4162,16 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       signInToBackend();
       return;
     }
+    // Straight to the site, the way Support opens: no access-ticket round trip to
+    // stall on, and the browser session decides what the visitor may see.
+    if (!michoplayWebsiteUrl) {
+      showToast("The MichoPlay website address is not configured in this build.");
+      return;
+    }
     try {
-      const { url } = await backend.dashboardAccessUrl();
-      await openUrl(url);
+      await openUrl(michoplayWebsiteUrl);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : "Couldn’t open your MichoPlay account.");
+      showToast(error instanceof Error ? error.message : "Couldn’t open the MichoPlay website.");
     }
   }
   async function syncBackendNow() {
@@ -8219,7 +8204,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     ? `${reorder.offset}px`
                     : "0px",
                   "--queue-shift-y": shifting
-                    ? `${reorder.from < reorder.to ? -60 : 60}px`
+                    ? `${reorder.from < reorder.to ? -reorder.rowHeight : reorder.rowHeight}px`
                     : "0px",
                   "--queue-swipe-x": `${swipe?.offset ?? 0}px`,
                   "--queue-swipe-progress": swipe
@@ -8297,7 +8282,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                       )}
                       <button
                         className="mobile-queue-drag-handle"
-                        aria-label={`Long press and drag to reorder ${track.title}`}
+                        aria-label={`Drag to reorder ${track.title}`}
                         onPointerDown={(event) =>
                           beginMobileQueueReorder(event, index)
                         }
@@ -8306,6 +8291,20 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                         onPointerCancel={cancelMobileQueueReorder}
                       >
                         <GripVertical size={18} />
+                      </button>
+                      <button
+                        className="mobile-queue-actions menu-trigger"
+                        aria-label={`Actions for ${track.title}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) =>
+                          openTrackMenuAt(
+                            track,
+                            event.currentTarget.getBoundingClientRect(),
+                            index,
+                          )
+                        }
+                      >
+                        <MoreHorizontal size={18} />
                       </button>
                     </div>
                   </div>
@@ -8708,16 +8707,42 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   ? "Remove from favorites"
                   : "Save to favorites"}
               </button>
-              <button
-                role="menuitem"
-                onClick={() => {
-                  void run(() => api.queueAdd(menu.track.id));
-                  setMenu(null);
-                }}
-              >
-                <ListMusic size={15} />
-                Add to queue
-              </button>
+              {menu.queueIndex === undefined ? (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    void run(() => api.queueAdd(menu.track.id));
+                    setMenu(null);
+                  }}
+                >
+                  <ListMusic size={15} />
+                  Add to queue
+                </button>
+              ) : (
+                <>
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      void run(() => api.queueMove(menu.queueIndex!, 0));
+                      setMenu(null);
+                    }}
+                  >
+                    <ListMusic size={15} />
+                    Play next
+                  </button>
+                  <button
+                    className="action-danger"
+                    role="menuitem"
+                    onClick={() => {
+                      void run(() => api.queueRemove(menu.queueIndex!));
+                      setMenu(null);
+                    }}
+                  >
+                    <Trash2 size={15} />
+                    Remove from queue
+                  </button>
+                </>
+              )}
               <button
                 role="menuitem"
                 onClick={() => {

@@ -10561,6 +10561,8 @@ body:has(.android-app),
   flex: 1;
   align-items: center;
   gap: 10px;
+  /* Vertical scrolling stays native; sideways gestures reach the swipe handler. */
+  touch-action: pan-y;
   padding: 0;
   border: 0;
   background: transparent;
@@ -10585,6 +10587,10 @@ body:has(.android-app),
 }
 .mobile-queue-order button.mobile-queue-remove {
   color: #f0b0b0;
+}
+.mobile-queue-order button.mobile-queue-actions {
+  width: 32px;
+  color: #bdb8c3;
 }
 .mobile-queue-drag-handle {
   touch-action: none;

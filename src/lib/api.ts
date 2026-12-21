@@ -90,7 +90,7 @@ export const api = {
   embedDownloadedLyrics: (paths: string[]) => invoke<string[]>("embed_downloaded_lyrics", { paths }),
   mediaTakePendingActions: () => invoke<string[]>("media_take_pending_actions"),
   mediaTakePendingShortcut: () => invoke<string | null>("media_take_pending_shortcut"),
-  refresh: (folders: string[]) => invoke<Track[]>("library_refresh", { folders }),
+  refresh: (folders: string[], force = false) => invoke<Track[]>("library_refresh", { folders, force }),
   librarySavedRoots: () => invoke<string[]>("library_saved_roots"),
   cachedTracks: () => invoke<Track[]>("library_cached_tracks"),
   updateTrackMetadata: (trackId: number, metadata: Pick<Track, "title" | "artist" | "album" | "releaseDate">) => invoke<{ track: Track; savedToFile: boolean; writeError?: string | null }>("library_update_track_metadata", { trackId, metadata }),

@@ -1103,7 +1103,7 @@ async fn library_open_audio_files(
     }
     let roots_copy = roots.clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&app, &roots_copy, &storage_dir)
+        scan_roots_for_app(&app, &roots_copy, &storage_dir, true)
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -1884,10 +1884,76 @@ fn write_library_cache(
     transaction.commit()
 }
 
+/// What the device's audio index looked like when the last full scan finished.
+/// Watchers only live as long as the process, so this is what lets a cold start
+/// tell "nothing changed while we were closed" from "we have no idea".
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanFingerprint {
+    roots: Vec<String>,
+    #[serde(default)]
+    newest_modified_seconds: u64,
+    #[serde(default)]
+    count: u64,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AudioIndexFingerprint {
+    newest_modified_seconds: u64,
+    count: u64,
+}
+
+fn scan_fingerprint_path(storage_dir: &Path) -> PathBuf {
+    storage_dir.join("scan-fingerprint.json")
+}
+
+fn read_scan_fingerprint(storage_dir: &Path) -> Option<ScanFingerprint> {
+    let bytes = fs::read(scan_fingerprint_path(storage_dir)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_scan_fingerprint(storage_dir: &Path, fingerprint: &ScanFingerprint) {
+    let Ok(bytes) = serde_json::to_vec(fingerprint) else {
+        return;
+    };
+    let destination = scan_fingerprint_path(storage_dir);
+    let temporary = destination.with_extension("json.tmp");
+    if fs::write(&temporary, bytes).is_ok() {
+        let _ = fs::rename(&temporary, &destination).or_else(|_| {
+            let _ = fs::remove_file(&destination);
+            fs::rename(&temporary, &destination)
+        });
+    }
+}
+
+/// Asks Android for its audio-index fingerprint. `None` means "could not tell",
+/// which always falls through to a real scan.
+#[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+fn device_audio_fingerprint(app: &AppHandle) -> Option<(u64, u64)> {
+    #[cfg(target_os = "android")]
+    {
+        let plugin = app
+            .state::<MediaBridge>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|bridge| bridge.clone())?;
+        let reading = plugin
+            .run_mobile_plugin::<AudioIndexFingerprint>("audioIndexFingerprint", ())
+            .ok()?;
+        Some((reading.newest_modified_seconds, reading.count))
+    }
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
 fn scan_roots_for_app(
     app: &AppHandle,
     roots: &[PathBuf],
     storage_dir: &Path,
+    force: bool,
 ) -> Result<Vec<LibraryTrack>, String> {
     LIBRARY_SCAN_CANCELLED.store(false, Ordering::Relaxed);
     let emit_progress = |phase: &str, processed: usize, total: usize| {
@@ -1908,7 +1974,20 @@ fn scan_roots_for_app(
         .map(|config| config.watch_library)
         .unwrap_or(true);
     let watcher_was_ready = watch_enabled && ensure_library_watchers(&canonical_roots, storage_dir);
-    if watcher_was_ready && !has_dirty_roots(&canonical_roots) {
+    let root_keys = canonical_roots
+        .iter()
+        .map(|root| root.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    // The device index is authoritative across restarts; the watcher only covers this run.
+    let device_fingerprint = device_audio_fingerprint(app);
+    let index_unchanged = device_fingerprint.is_some_and(|(newest, count)| {
+        read_scan_fingerprint(storage_dir).is_some_and(|saved| {
+            saved.newest_modified_seconds == newest
+                && saved.count == count
+                && saved.roots == root_keys
+        })
+    });
+    if !force && (watcher_was_ready || index_unchanged) && !has_dirty_roots(&canonical_roots) {
         if let Some(cached_tracks) = cached_tracks_for_roots(storage_dir, &canonical_roots) {
             if !has_dirty_roots(&canonical_roots) {
                 emit_progress(
@@ -1926,6 +2005,21 @@ fn scan_roots_for_app(
     }
     clear_dirty_roots(&canonical_roots);
     let result = scan_roots_with_progress(roots, storage_dir, emit_progress);
+    // Only a clean scan may vouch for the cache on the next cold start, and it records
+    // the reading taken *before* the walk: anything that changed while it ran stays
+    // unaccounted for, so the next launch rescans rather than trusting a partial result.
+    if result.is_ok() && !LIBRARY_SCAN_CANCELLED.load(Ordering::Relaxed) {
+        if let Some((newest_modified_seconds, count)) = device_fingerprint {
+            write_scan_fingerprint(
+                storage_dir,
+                &ScanFingerprint {
+                    roots: root_keys,
+                    newest_modified_seconds,
+                    count,
+                },
+            );
+        }
+    }
     let phase = if LIBRARY_SCAN_CANCELLED.load(Ordering::Relaxed) {
         "Cancelled"
     } else if result.is_ok() {
@@ -2545,18 +2639,23 @@ impl PlayerCore {
                 scan_workers: self.scan_workers,
                 watch_library: self.watch_library,
             };
-            if let (Ok(bytes), Ok(())) = (
-                serde_json::to_vec(&config),
-                fs::create_dir_all(&self.storage_dir),
-            ) {
-                let temporary = self.storage_dir.join("config.json.tmp");
-                let destination = self.storage_dir.join("config.json");
-                if fs::write(&temporary, bytes).is_ok() {
-                    let _ = fs::rename(&temporary, &destination).or_else(|_| {
-                        let _ = fs::remove_file(&destination);
-                        fs::rename(&temporary, &destination)
-                    });
-                }
+            // The player mutex is held here, and every transport command plus the
+            // state poll queue behind it. Disk writes do not belong in that window.
+            if let Ok(bytes) = serde_json::to_vec(&config) {
+                let storage_dir = self.storage_dir.clone();
+                std::thread::spawn(move || {
+                    if fs::create_dir_all(&storage_dir).is_err() {
+                        return;
+                    }
+                    let temporary = storage_dir.join("config.json.tmp");
+                    let destination = storage_dir.join("config.json");
+                    if fs::write(&temporary, bytes).is_ok() {
+                        let _ = fs::rename(&temporary, &destination).or_else(|_| {
+                            let _ = fs::remove_file(&destination);
+                            fs::rename(&temporary, &destination)
+                        });
+                    }
+                });
             }
         }
         if self.current_queue_index.is_none() {
@@ -2914,7 +3013,7 @@ async fn library_scan_folder(
     }
     let scan_roots_copy = roots.clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&app, &scan_roots_copy, &storage_dir)
+        scan_roots_for_app(&app, &scan_roots_copy, &storage_dir, true)
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -3052,7 +3151,7 @@ async fn library_import_and_play_audio_files(
     }
     let roots_to_scan = roots.clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&scan_app, &roots_to_scan, &storage_dir)
+        scan_roots_for_app(&scan_app, &roots_to_scan, &storage_dir, true)
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -5794,7 +5893,7 @@ async fn library_remove_folder(
     roots.retain(|root| root != &target);
     let roots_to_scan = roots.clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&app, &roots_to_scan, &storage_dir)
+        scan_roots_for_app(&app, &roots_to_scan, &storage_dir, true)
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -5808,6 +5907,7 @@ async fn library_remove_folder(
 #[tauri::command]
 async fn library_refresh(
     folders: Vec<String>,
+    force: Option<bool>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<Vec<Track>, String> {
@@ -5830,7 +5930,7 @@ async fn library_refresh(
         .storage_dir
         .clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&app, &roots_to_scan, &storage_dir)
+        scan_roots_for_app(&app, &roots_to_scan, &storage_dir, force.unwrap_or(false))
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;

@@ -424,6 +424,46 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /**
+   * A fingerprint of the system audio index. The OS maintains it, so this answers in
+   * milliseconds where walking shared storage takes seconds. The newest timestamp spots
+   * additions and edits; the row count spots deletions, which bump no timestamp.
+   */
+  @Command
+  fun audioIndexFingerprint(invoke: Invoke) {
+    withAudioPermission(invoke) {
+      io.execute {
+        try {
+          var newestModifiedSeconds = 0L
+          var count = 0L
+          val projection = arrayOf(MediaStore.Audio.Media.DATE_MODIFIED)
+          activity.contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            null,
+            null,
+            null,
+          )?.use { cursor ->
+            val modifiedColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+            while (cursor.moveToNext()) {
+              count += 1
+              if (modifiedColumn >= 0) {
+                val modified = cursor.getLong(modifiedColumn)
+                if (modified > newestModifiedSeconds) newestModifiedSeconds = modified
+              }
+            }
+          }
+          invoke.resolveObject(JSObject().apply {
+            put("newestModifiedSeconds", newestModifiedSeconds)
+            put("count", count)
+          })
+        } catch (error: Exception) {
+          invoke.reject(error.message ?: "The device music index could not be read.")
+        }
+      }
+    }
+  }
+
   private fun withAudioPermission(invoke: Invoke, action: () -> Unit) {
     val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
     if (ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED) {

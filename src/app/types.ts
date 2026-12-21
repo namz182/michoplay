@@ -26,7 +26,8 @@ export type Collection = {
   subtitle: string;
   tracks: Track[];
 };
-export type TrackMenu = { track: Track; x: number; y: number };
+/** `queueIndex` is set when the menu was opened from a row in the playback queue. */
+export type TrackMenu = { track: Track; x: number; y: number; queueIndex?: number };
 export type DownloadFeedback = {
   key: number;
   label: string;
