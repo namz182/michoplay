@@ -4961,10 +4961,14 @@ body.resizing {
 .app-notification-badge.scanning {
   background: rgba(36, 35, 38, 0.99);
 }
+.app-notification-action:disabled { opacity: .4; cursor: default; }
 .app-notification-spinner {
   width: 15px;
   height: 15px;
   flex: 0 0 15px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-notification-spinner { animation: none; }
 }
 .app-notification-copy {
   min-width: 0;

@@ -225,6 +225,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       : [];
   });
   const [player, setPlayer] = useState<PlayerSnapshot>(initialPlayer);
+  const [savedStartupTrackId] = useState(() => stored<SavedPlaybackSession | null>("playback-session", null)?.currentTrackId ?? null);
   const [playbackSource, setPlaybackSource] = useState<string | null>(() => {
     const saved = stored<SavedPlaybackSession | null>("playback-session", null);
     return typeof saved?.sourceId === "string" ? saved.sourceId : null;
@@ -336,6 +337,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   syncStateRef.current = { tracks, playlists, favorites, listeningHistory, cloudFavoriteIds, cloudPlaylistSync, backendSettings };
 
   const [backendAuthBusy, setBackendAuthBusy] = useState(false);
+  const [dashboardOpening, setDashboardOpening] = useState<"preparing" | "opening" | null>(null);
+  const dashboardRequest = useRef(false);
   const [backendAuthError, setBackendAuthError] = useState("");
   const [sharedPreview, setSharedPreview] = useState<SharedPreviewState | null>(null);
   const [sharedDownloadBusy, setSharedDownloadBusy] = useState(false);
@@ -402,14 +405,12 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       setMessageState((current) => (current === safeMessage ? "" : current));
     }, 4500);
   }, [setMessage]);
-  const [scanning, setScanning] = useState(false);
+  const [manualScanning, setScanning] = useState(false);
+  const [startupScanning, setStartupScanning] = useState(() => isTauri());
+  const scanning = manualScanning || startupScanning;
   const [scanNotificationDismissed, setScanNotificationDismissed] =
     useState(false);
-  const [scanProgress, setScanProgress] = useState<{
-    phase: string;
-    processed: number;
-    total: number;
-  } | null>(null);
+  const [scanPhase, setScanPhase] = useState<string | null>(null);
   const [startupLoading, setStartupLoading] = useState(() => isTauri() && initialTracks.length === 0);
   const [startupPhase, setStartupPhase] = useState("Preparing your library…");
   useEffect(() => {
@@ -430,8 +431,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       ({ payload }) => {
         if (!active) return;
         if (["Complete", "Cancelled", "Failed"].includes(payload.phase))
-          setScanProgress(null);
-        else setScanProgress(payload);
+          setScanPhase(null);
+        else setScanPhase(payload.phase);
       },
     ).then((dispose) => {
       unlisten = dispose;
@@ -1237,68 +1238,51 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       return;
     }
     let active = true;
-    let freshLibraryLoaded = false;
     setStartupPhase("Loading saved songs…");
-    void cachedTracksRequest
-      .then(async (cached) => {
-        if (!active) return;
-        if (!freshLibraryLoaded && cached.length) setTracks(cached);
-        try { setPlayer(await api.state()); } catch { /* player state is best-effort on startup */ }
-        setStartupLoading(false);
-      })
-      .catch(() => {
-        if (active) setStartupLoading(false);
-      });
-    void api
-      .youtubeMusicDirectory()
-      .then(async (directory) => {
-        if (!active) return;
-        const savedRoots = await api.librarySavedRoots().catch(() => []);
-        const discoveredRoots = isAndroid
-          ? await api.discoverMusicFolders().catch((error) => {
-              if (active) setMessage(String(error));
-              return [];
-            })
-          : [];
-        if (!active) return;
-        setYoutubeDirectory(directory);
-        setYoutubeFolderScanned(false);
-        const nextRoots = [
-          ...new Set([
-            ...(savedRoots.length ? savedRoots : roots),
-            ...discoveredRoots,
-            directory,
-          ]),
-        ];
-        setRoots(nextRoots);
-        setPlaylists((prior) =>
-          prior.some(
-            (item) => item.name.trim().toLocaleLowerCase() === "youtube",
-          )
-            ? prior
-            : [
-                { id: "michoplay-youtube", name: "YouTube", trackIds: [] },
-                ...prior,
-              ],
-        );
-        try {
-          const scanned = await api.refresh(nextRoots);
-          if (!active) return;
-          freshLibraryLoaded = true;
-          setTracks(scanned);
-          setYoutubeFolderScanned(true);
-        } catch (error) {
+    // Native cache hydration installs metadata before the scan or playback restore runs.
+    void cachedTracksRequest.then(async (cached) => {
+      if (!active) return;
+      setTracks(cached);
+      setStartupLoading(false);
+      const [directory, savedRoots, discoveredRoots] = await Promise.all([
+        api.youtubeMusicDirectory().catch((error) => {
           if (active) setMessage(String(error));
-        } finally {
-          if (active) setStartupLoading(false);
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setMessage(String(error));
-          setStartupLoading(false);
-        }
-      });
+          return "";
+        }),
+        api.librarySavedRoots().catch(() => []),
+        isAndroid ? api.discoverMusicFolders().catch((error) => {
+          if (active) setMessage(String(error));
+          return [];
+        }) : Promise.resolve([]),
+      ]);
+      if (!active) return;
+      setYoutubeDirectory(directory);
+      setYoutubeFolderScanned(false);
+      const nextRoots = [...new Set([
+        ...(savedRoots.length ? savedRoots : roots),
+        ...discoveredRoots,
+        ...(directory ? [directory] : []),
+      ])];
+      setRoots(nextRoots);
+      setPlaylists((prior) =>
+        prior.some((item) => item.name.trim().toLocaleLowerCase() === "youtube")
+          ? prior
+          : [{ id: "michoplay-youtube", name: "YouTube", trackIds: [] }, ...prior],
+      );
+      if (!nextRoots.length) return;
+      const scanned = await api.refresh(nextRoots);
+      if (!active) return;
+      setTracks(scanned);
+      window.dispatchEvent(new Event("michoplay-library-refreshed"));
+      setYoutubeFolderScanned(Boolean(directory));
+    }).catch((error) => {
+      if (active) setMessage(String(error));
+    }).finally(() => {
+      if (active) {
+        setStartupLoading(false);
+        setStartupScanning(false);
+      }
+    });
     return () => {
       active = false;
     };
@@ -1684,9 +1668,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             if (startId === null) {
               for (const id of [...queue].reverse()) await api.queueAdd(id);
             } else {
-              await api.playCollection(queue, startId);
-              await api.setPlaying(false);
-              if (saved.positionMs > 0) await api.seek(saved.positionMs);
+              await api.playCollection(queue, startId, Math.max(0, saved.positionMs || 0));
             }
             state = await api.state();
           }
@@ -1923,7 +1905,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       lastStartedTrack.current = null;
       return;
     }
-    if (lastStartedTrack.current === trackId) return;
+    if (!player.isPlaying || lastStartedTrack.current === trackId) return;
     lastStartedTrack.current = trackId;
     setListeningHistory((prior) => {
       const now = Date.now();
@@ -1941,7 +1923,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         500,
       );
     });
-  }, [player.currentTrackId, tracks]);
+  }, [player.currentTrackId, player.isPlaying, tracks]);
   useEffect(() => {
     if (player.currentTrackId === null || player.positionMs < 1000) return;
     setListeningHistory((prior) => {
@@ -3348,7 +3330,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const recommendationArtistSeeds = useMemo(() => listeningArtistSeeds.slice(0, 5), [listeningArtistSeeds]);
   const nowPlayingTrack = current;
   const nowPlayingIsActive = current !== null && player.isPlaying;
-  const footerTrack = current ?? recentTracks[0] ?? null;
+  const savedStartupTrack = savedStartupTrackId !== null && !hiddenTrackSet.has(savedStartupTrackId)
+    ? trackMap.get(savedStartupTrackId) : null;
+  const footerTrack = current ?? (!playbackRestoreComplete.current ? savedStartupTrack : null) ?? recentTracks[0] ?? null;
   const desktopLyricsOpen = !isAndroid && lyricsOpen && Boolean(footerTrack);
   useEffect(() => {
     const version = ++lyricsRequestVersion.current;
@@ -4166,16 +4150,33 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       signInToBackend();
       return;
     }
+    if (dashboardRequest.current) return;
     if (!michoplayWebsiteUrl) {
       showToast("The MichoPlay website address is not configured in this build.");
       return;
     }
+    const userId = backendUser.id;
+    const token = apiToken();
+    dashboardRequest.current = true;
+    setDashboardOpening("preparing");
+    setMessage("");
     try {
-      const url = new URL("/dashboard", michoplayWebsiteUrl).href;
-      if (isTauri()) await openUrl(url);
-      else window.open(url, "_blank", "noopener,noreferrer");
+      const { url } = await backend.dashboardAccessUrl();
+      if (accountSessionRef.current !== userId || apiToken() !== token) return;
+      const access = new URL(url);
+      if (access.origin !== new URL(michoplayWebsiteUrl).origin || access.pathname !== "/dashboard/access"
+          || access.username || access.password || !/^[A-Za-z0-9]{64}$/.test(access.searchParams.get("ticket") ?? "")) {
+        throw new Error("Invalid dashboard access link");
+      }
+      setDashboardOpening("opening");
+      if (isTauri()) await openUrl(access.href);
+      else window.location.assign(access.href);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : "Couldn’t open the MichoPlay website.");
+      // Opener errors can contain the one-time ticket; only expose safe backend errors.
+      showToast(error instanceof BackendError ? error.message : "Couldn’t open your account. Try again.");
+    } finally {
+      dashboardRequest.current = false;
+      setDashboardOpening(null);
     }
   }
   async function syncBackendNow() {
@@ -5387,6 +5388,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   user={backendUser}
                   settings={backendSettings}
                   authBusy={backendAuthBusy}
+                  dashboardBusy={dashboardOpening !== null}
                   authError={backendAuthError}
                   lastSyncedAt={backendLastSyncedAt}
                   syncError={backendSyncError}
@@ -5517,6 +5519,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             user={backendUser}
             settings={backendSettings}
             authBusy={backendAuthBusy}
+            dashboardBusy={dashboardOpening !== null}
             authError={backendAuthError}
             lastSyncedAt={backendLastSyncedAt}
             syncError={backendSyncError}
@@ -5568,7 +5571,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 {startupLoading && tracks.length === 0 && (
                   <div className="startup-library-status" role="status" aria-live="polite">
                     <span className="loading-indicator" aria-hidden="true" />
-                    <span>{scanProgress?.phase ?? startupPhase}</span>
+                    <span>{scanPhase ?? startupPhase}</span>
                   </div>
                 )}
                 {sharedPreview ? (
@@ -7060,22 +7063,23 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             </button>
           </div>
         </footer>
-        {((scanning && !scanNotificationDismissed) || message) && (
+        {((scanning && !scanNotificationDismissed) || dashboardOpening || message) && (
           <div className="app-notification-stack" aria-live="polite">
+            {dashboardOpening && (
+              <div className="app-notification-badge account-opening" role="status">
+                <span className="app-notification-spinner loading-indicator" aria-hidden="true" />
+                <span className="app-notification-copy">
+                  {dashboardOpening === "preparing" ? "Signing you in…" : "Opening dashboard…"}
+                </span>
+              </div>
+            )}
             {scanning && !scanNotificationDismissed && (
               <div className="app-notification-badge scanning" role="status">
-                <span className="app-notification-spinner loading-indicator" />
-                <div className="app-notification-copy">
-                  {scanProgress?.phase ?? "Scanning music and artwork…"}
-                  {scanProgress?.phase === "Finding audio files" &&
-                  scanProgress.processed
-                    ? ` · ${scanProgress.processed.toLocaleString()} found`
-                    : scanProgress?.total
-                      ? ` · ${scanProgress.processed.toLocaleString()} of ${scanProgress.total.toLocaleString()}`
-                      : ""}
-                </div>
+                <span className="app-notification-spinner loading-indicator" aria-hidden="true" />
+                <span className="app-notification-copy">Scanning library…</span>
                 <button
                   className="app-notification-action"
+                  disabled={!scanPhase}
                   onClick={() => void api.cancelScan().catch(() => {})}
                 >
                   Cancel

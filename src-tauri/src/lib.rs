@@ -792,6 +792,8 @@ struct PlayerCore {
     tracks: Vec<LibraryTrack>,
     track_indices: HashMap<u64, usize>,
     artwork_by_key: HashMap<String, Arc<Artwork>>,
+    cached_artwork_mimes: HashMap<String, String>,
+    library_loaded: bool,
     storage_dir: PathBuf,
     scan_workers: Option<usize>,
     watch_library: bool,
@@ -1726,6 +1728,7 @@ fn apply_metadata_edit(track: &mut Track, edit: &TrackMetadataEdit) {
 }
 
 fn load_library_cache(storage_dir: &Path) -> HashMap<String, CachedTrack> {
+    let index_existed = storage_dir.join("library.sqlite").exists();
     let Ok(connection) = open_library_cache(storage_dir) else {
         return HashMap::new();
     };
@@ -1734,7 +1737,7 @@ fn load_library_cache(storage_dir: &Path) -> HashMap<String, CachedTrack> {
             row.get::<_, i64>(0)
         })
         .unwrap_or_default();
-    if row_count == 0 {
+    if row_count == 0 && !index_existed {
         // Import the previous whole-file index once; keep it as a recovery copy.
         if let Ok(_cache_write) = LIBRARY_CACHE_WRITE_LOCK.lock() {
             let legacy_path = storage_dir.join("library-index.json");
@@ -2596,14 +2599,7 @@ impl PlayerCore {
         Ok(())
     }
 
-    fn replace_library(&mut self, roots: Vec<PathBuf>, tracks: Vec<LibraryTrack>) -> Vec<Track> {
-        self.track_listening();
-        let views = tracks.iter().map(|track| track.track.clone()).collect();
-        let current_id = self
-            .current_queue_index
-            .and_then(|index| self.queue.get(index))
-            .copied();
-        self.roots = roots;
+    fn install_library_tracks(&mut self, tracks: Vec<LibraryTrack>) {
         self.tracks = tracks;
         self.track_indices = self
             .tracks
@@ -2612,6 +2608,7 @@ impl PlayerCore {
             .map(|(index, track)| (track.track.id, index))
             .collect();
         self.artwork_by_key.clear();
+        self.cached_artwork_mimes.clear();
         for track in &self.tracks {
             if let (Some(key), Some(artwork)) = (&track.track.artwork_key, &track.artwork) {
                 self.artwork_by_key
@@ -2619,6 +2616,49 @@ impl PlayerCore {
                     .or_insert_with(|| artwork.clone());
             }
         }
+        self.library_loaded = true;
+    }
+
+    fn hydrate_cached_library(&mut self, entries: Vec<CachedTrack>) -> Vec<Track> {
+        // A scan or an import may already have installed newer data while the cache was read.
+        if !self.library_loaded {
+            let mut artwork_mimes = HashMap::new();
+            let tracks = entries
+                .into_iter()
+                .map(|entry| {
+                    if let (Some(key), Some(mime)) = (&entry.track.artwork_key, entry.artwork_mime) {
+                        artwork_mimes.insert(key.clone(), mime);
+                    }
+                    LibraryTrack {
+                        track: entry.track,
+                        path: PathBuf::from(entry.path),
+                        artwork: None,
+                    }
+                })
+                .collect();
+            self.install_library_tracks(tracks);
+            self.cached_artwork_mimes = artwork_mimes;
+        }
+        self.tracks.iter().map(|track| track.track.clone()).collect()
+    }
+
+    fn cached_artwork_path(&self, key: &str) -> Option<(PathBuf, String)> {
+        let mime = self.cached_artwork_mimes.get(key)?;
+        Some((
+            artwork_cache_path(&self.storage_dir, key, mime),
+            mime.clone(),
+        ))
+    }
+
+    fn replace_library(&mut self, roots: Vec<PathBuf>, tracks: Vec<LibraryTrack>) -> Vec<Track> {
+        self.track_listening();
+        let views = tracks.iter().map(|track| track.track.clone()).collect();
+        let current_id = self
+            .current_queue_index
+            .and_then(|index| self.queue.get(index))
+            .copied();
+        self.roots = roots;
+        self.install_library_tracks(tracks);
         let valid = self
             .tracks
             .iter()
@@ -2828,6 +2868,10 @@ impl PlayerCore {
     }
 
     fn play_queue_index(&mut self, queue_index: usize) -> Result<(), String> {
+        self.load_queue_index(queue_index, true)
+    }
+
+    fn load_queue_index(&mut self, queue_index: usize, playing: bool) -> Result<(), String> {
         self.discard_failed_output();
         let track_id = *self
             .queue
@@ -2845,7 +2889,9 @@ impl PlayerCore {
                 .unwrap_or(0);
         }
 
-        self.ensure_playback_focus()?;
+        if playing {
+            self.ensure_playback_focus()?;
+        }
         if self.output.is_none() {
             let output_failed = self.output_failed.clone();
             self.output = Some(
@@ -2874,12 +2920,15 @@ impl PlayerCore {
         self.cloud_listening.start(&self.tracks[track_index].track, 0);
         let sink = self.sink.as_ref().expect("sink initialized");
         sink.clear();
+        sink.pause();
         sink.append(EqualizerSource::new(
             source,
             self.equalizer_bands.clone(),
             self.equalizer_enabled.clone(),
         ));
-        sink.play();
+        if playing {
+            sink.play();
+        }
         self.resume_after_interruption = false;
         self.current_queue_index = Some(queue_index);
         let upcoming = self
@@ -2889,7 +2938,7 @@ impl PlayerCore {
             .copied()
             .collect::<HashSet<_>>();
         self.priority_queue.retain(|id| upcoming.contains(id));
-        self.is_playing = true;
+        self.is_playing = playing;
         Ok(())
     }
 
@@ -5961,8 +6010,7 @@ fn library_saved_roots(state: State<'_, AppState>) -> Result<Vec<String>, String
         .collect())
 }
 
-#[cfg_attr(target_os = "android", tauri::command(async))]
-#[cfg_attr(not(target_os = "android"), tauri::command)]
+#[tauri::command(async)]
 fn library_cached_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
     let storage_dir = state
         .0
@@ -5970,53 +6018,18 @@ fn library_cached_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, Strin
         .map_err(|_| "The library is unavailable.".to_owned())?
         .storage_dir
         .clone();
-    if !storage_dir.join("library.sqlite").exists() {
-        if let Ok(bytes) = fs::read(storage_dir.join("library-index.json")) {
-            if let Ok(entries) = serde_json::from_slice::<Vec<CachedTrack>>(&bytes) {
-                let roots = entries
-                    .iter()
-                    .map(|entry| PathBuf::from(&entry.root_path))
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                let _ = write_library_cache(&storage_dir, &entries, &roots);
-                return Ok(entries
-                    .into_iter()
-                    .map(|entry| {
-                        let mut track = entry.track;
-                        if track.path.is_empty() {
-                            track.path = entry.path;
-                        }
-                        track
-                    })
-                    .collect());
-            }
-        }
-        return Ok(Vec::new());
+    if storage_dir.as_os_str().is_empty() {
+        return Err("The saved library is unavailable.".to_owned());
     }
-    let connection = Connection::open(storage_dir.join("library.sqlite"))
-        .map_err(|_| "MichoPlay’s saved library index could not be opened.".to_owned())?;
-    let mut statement = connection
-        .prepare("SELECT path, track_json FROM tracks ORDER BY path")
-        .map_err(|_| "MichoPlay’s saved library index could not be read.".to_owned())?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|_| "MichoPlay’s saved library index could not be read.".to_owned())?;
-    rows.map(|row| {
-        row.map_err(|_| "MichoPlay’s saved library index could not be read.".to_owned())
-            .and_then(|(path, json)| {
-                let mut track: Track = serde_json::from_str(&json).map_err(|_| {
-                    "MichoPlay’s saved library index contains invalid data.".to_owned()
-                })?;
-                if track.path.is_empty() {
-                    track.path = path;
-                }
-                Ok(track)
-            })
-    })
-    .collect()
+    let mut entries = load_library_cache(&storage_dir)
+        .into_values()
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut core = state
+        .0
+        .lock()
+        .map_err(|_| "The library is unavailable.".to_owned())?;
+    Ok(core.hydrate_cached_library(entries))
 }
 
 #[derive(Clone, Deserialize)]
@@ -6095,7 +6108,13 @@ async fn library_update_track_metadata(
     }
     let root = PathBuf::from(&existing.track.root_path);
     let previous_added_at = existing.track.added_at;
-    let previous_artwork = existing.artwork.clone();
+    let previous_artwork = existing.artwork.clone().or_else(|| {
+        let (path, mime) = core.cached_artwork_path(existing.track.artwork_key.as_deref()?)?;
+        Some(Arc::new(Artwork {
+            mime,
+            data: fs::read(path).ok()?,
+        }))
+    });
     let mut tagged = Probe::open(&path)
         .and_then(|probe| probe.read())
         .map_err(|error| format!("Could not read song metadata: {error}"))?;
@@ -6166,7 +6185,9 @@ async fn library_update_track_metadata(
     let mut refreshed = if saved_to_file {
         read_track(&path, track_id, &root, previous_artwork)
     } else {
-        existing.clone()
+        let mut cached = existing.clone();
+        cached.artwork = previous_artwork;
+        cached
     };
     if !saved_to_file {
         apply_metadata_edit(&mut refreshed.track, &metadata);
@@ -6344,20 +6365,32 @@ fn player_queue_add(track_id: u64, state: State<'_, AppState>) -> Result<(), Str
     core.queue_add(track_id)
 }
 
-#[cfg_attr(target_os = "android", tauri::command(async))]
-#[cfg_attr(not(target_os = "android"), tauri::command)]
+#[tauri::command(async)]
 fn library_artwork(
     artwork_key: String,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
-    let art = state
-        .0
-        .lock()
-        .map_err(|_| "The library is unavailable.".to_owned())?
-        .artwork_by_key
-        .get(&artwork_key)
-        .cloned();
-    Ok(art.map(|art| format!("data:{};base64,{}", art.mime, STANDARD.encode(&art.data))))
+    let (art, cached) = {
+        let core = state
+            .0
+            .lock()
+            .map_err(|_| "The library is unavailable.".to_owned())?;
+        (
+            core.artwork_by_key.get(&artwork_key).cloned(),
+            core.cached_artwork_path(&artwork_key),
+        )
+    };
+    if let Some(art) = art {
+        return Ok(Some(format!(
+            "data:{};base64,{}",
+            art.mime,
+            STANDARD.encode(&art.data)
+        )));
+    }
+    // Read saved artwork only for visible tracks, outside the playback lock.
+    Ok(cached.and_then(|(path, mime)| {
+        fs::read(path).ok().map(|data| format!("data:{mime};base64,{}", STANDARD.encode(data)))
+    }))
 }
 
 #[cfg_attr(target_os = "android", tauri::command(async))]
@@ -6365,12 +6398,17 @@ fn library_artwork(
 fn player_play_collection(
     track_ids: Vec<u64>,
     start_id: u64,
+    restore_position_ms: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let mut core = state
         .0
         .lock()
         .map_err(|_| "The player is unavailable.".to_owned())?;
+    // A user-initiated play during startup takes precedence over restoring an old session.
+    if restore_position_ms.is_some() && !core.queue.is_empty() {
+        return Ok(());
+    }
     if track_ids.is_empty() || track_ids.len() > core.tracks.len() {
         return Err("Choose songs from your library.".to_owned());
     }
@@ -6388,11 +6426,14 @@ fn player_play_collection(
     let previous_queue = std::mem::replace(&mut core.queue, track_ids);
     let previous_priority_queue = std::mem::take(&mut core.priority_queue);
     let previous_unshuffled_queue = std::mem::take(&mut core.unshuffled_queue);
-    if let Err(error) = core.play_queue_index(start) {
+    if let Err(error) = core.load_queue_index(start, restore_position_ms.is_none()) {
         core.queue = previous_queue;
         core.priority_queue = previous_priority_queue;
         core.unshuffled_queue = previous_unshuffled_queue;
         return Err(error);
+    }
+    if let Some(position) = restore_position_ms.filter(|position| *position > 0) {
+        let _ = core.seek_to(position);
     }
     if core.shuffle {
         core.shuffle_upcoming();
@@ -6942,6 +6983,11 @@ pub fn run() {
                                         let artwork = track.track.artwork_key.as_ref()
                                             .zip(track.artwork.as_ref())
                                             .map(|(key, art)| (artwork_cache_path(&core.storage_dir, key, &art.mime), art.clone()));
+                                        let cached_path = track.track.artwork_key.as_deref()
+                                            .and_then(|key| core.cached_artwork_path(key))
+                                            .map(|(path, _)| path);
+                                        let artwork_path = artwork.as_ref().map(|(path, _)| path.as_path())
+                                            .or(cached_path.as_deref());
                                         let payload = serde_json::json!({
                                             "title": track.track.title,
                                             "artist": track.track.artist,
@@ -6952,7 +6998,7 @@ pub fn run() {
                                             "focusGeneration": core.audio_focus_generation,
                                             "durationMs": snapshot.duration_ms,
                                             "positionMs": snapshot.position_ms,
-                                            "artworkPath": artwork.as_ref().map(|(path, _)| path.to_string_lossy()),
+                                            "artworkPath": artwork_path.map(|path| path.to_string_lossy()),
                                         });
                                         (payload, artwork)
                                     })
@@ -7570,7 +7616,29 @@ mod tests {
         let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=").unwrap();
         std::fs::write(leaf.join("cover.png"), &png).unwrap();
         let first = scan_roots(&[root.clone(), root.join("unavailable")], &cache).unwrap();
+        // A cold player can install the saved songs and locate their artwork before scanning.
+        let mut restored = PlayerCore { storage_dir: cache.clone(), ..PlayerCore::default() };
+        let cached = load_library_cache(&cache).into_values().collect();
+        let views = restored.hydrate_cached_library(cached);
+        assert_eq!(views.len(), 1);
+        let id = views[0].id;
+        assert_eq!(restored.find_track_index(id).unwrap(), 0);
+        assert!(restored.tracks[0].artwork.is_none());
+        let key = views[0].artwork_key.as_deref().unwrap();
+        let (artwork_path, mime) = restored.cached_artwork_path(key).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(fs::read(artwork_path).unwrap(), png);
+        restored.queue = vec![id];
+        restored.current_queue_index = Some(0);
+
         let second = scan_roots(&[root.clone(), leaf.clone()], &cache).unwrap();
+        // Refreshing in the background preserves a current track restored from the cache.
+        // Skip the asynchronous config write in this temporary fixture.
+        restored.storage_dir = PathBuf::new();
+        restored.replace_library(vec![root.clone()], second.clone());
+        assert_eq!(restored.snapshot().current_track_id, Some(id));
+        assert_eq!(restored.artwork_by_key.get(key).unwrap().data, png);
+        assert_eq!(restored.hydrate_cached_library(vec![]).len(), 1);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].track.title, "Silent");
         assert_eq!(first[0].track.folders.len(), 3);

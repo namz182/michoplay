@@ -27,13 +27,14 @@ function fallbackAvatar(event: SyntheticEvent<HTMLImageElement>) {
   event.currentTarget.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' fill='%231c2423'/%3E%3Ccircle cx='40' cy='31' r='15' fill='%237e8b86'/%3E%3Cpath d='M12 80c2-19 13-29 28-29s26 10 28 29' fill='%237e8b86'/%3E%3C/svg%3E";
 }
 
-export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, settings = null, authBusy = false, authError = "", lastSyncedAt = null, syncBusy = false, syncError = "", syncIssueCount = 0, mobile = false, onSignIn, onAccountDashboard, onSignOut, onUpdateSettings, onPrivateSessionChange, onSyncNow, onReviewSyncIssues }: {
+export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, settings = null, authBusy = false, dashboardBusy = false, authError = "", lastSyncedAt = null, syncBusy = false, syncError = "", syncIssueCount = 0, mobile = false, onSignIn, onAccountDashboard, onSignOut, onUpdateSettings, onPrivateSessionChange, onSyncNow, onReviewSyncIssues }: {
   onSettings: () => void;
   onRecents: () => void;
   supportUrl: string;
   user?: BackendUser | null;
   settings?: BackendSettings | null;
   authBusy?: boolean;
+  dashboardBusy?: boolean;
   authError?: string;
   lastSyncedAt?: string | null;
   syncBusy?: boolean;
@@ -198,7 +199,7 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
             </div>
           ) : (
             <>
-              <button role="menuitem" disabled={authBusy} onClick={() => {
+              <button role="menuitem" disabled={authBusy || dashboardBusy} aria-busy={dashboardBusy} onClick={() => {
                 if (user) {
                   setOpen(false);
                   onAccountDashboard();
@@ -209,9 +210,9 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
                   onSignIn();
                 }
               }}>
-                <span>{authBusy ? "Connecting account…" : user ? "Account" : "Sign in"}</span>
+                <span>{dashboardBusy ? "Opening account…" : authBusy ? "Connecting account…" : user ? "Account" : "Sign in"}</span>
                 {user && <small>{user.name} · {user.email}</small>}
-                <ExternalLink size={15} />
+                {dashboardBusy ? <LoaderCircle className="profile-auth-spinner" size={15} /> : <ExternalLink size={15} />}
               </button>
               {user && <div className="profile-menu-sync">
                 <div className="profile-menu-sync-copy">
