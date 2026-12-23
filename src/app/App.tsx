@@ -75,7 +75,6 @@ import {
   Github,
   Globe2,
   Bug,
-  ImageIcon,
   Share2,
 } from "lucide-react";
 import { api } from "../lib/api";
@@ -108,8 +107,6 @@ import { CollectionGrid } from "../components/library/CollectionGrid";
 import packageInfo from "../../package.json";
 import { youtubeDownloadErrorText } from "../lib/youtube-size";
 import { Cover, useArtwork } from "./Artwork";
-import { EyePauseTracker } from "./EyePauseTracker";
-import { ParticleVisualizer } from "./ParticleVisualizer";
 import { LyricsBadge } from "../components/LyricsBadge";
 import { LyricsView } from "../screens/lyrics/LyricsView";
 import type { DiscoveryTrack } from "../lib/discovery-contract";
@@ -256,7 +253,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   );
   const [fullMode, setFullMode] = useState(false);
   const [fullModeLyrics, setFullModeLyrics] = useState(false);
-  const [fullModeVisualizer, setFullModeVisualizer] = useState(false);
   const [fullModeSplitLyrics, setFullModeSplitLyrics] = useState(false);
   const [fullModeSideCollapsed, setFullModeSideCollapsed] = useState(false);
   const [lyricsOpen, setLyricsOpen] = useState(false);
@@ -265,7 +261,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const [lyricsOffsetMs, setLyricsOffsetMs] = useState(0);
   const [lyricsSource, setLyricsSource] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
-  const [audioAmplitude, setAudioAmplitude] = useState(0);
   const lyricsRequestVersion = useRef(0);
   const [mobileLyricsExpanded, setMobileLyricsExpanded] = useState(false);
   const [mobilePlayerLyricsOpen, setMobilePlayerLyricsOpen] = useState(false);
@@ -1761,28 +1756,38 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, []);
+  // Amplitude drives a purely decorative lyric pulse, so it is published as a CSS
+  // custom property instead of React state. Routing it through state re-rendered the
+  // whole app on every sample and was the single largest source of playback jank.
   useEffect(() => {
-    const lyricsVisible = lyricsOpen || fullModeLyrics || fullModeVisualizer || mobilePlayerLyricsOpen || mobileLyricsExpanded;
+    const lyricsVisible = lyricsOpen || fullModeLyrics || mobilePlayerLyricsOpen || mobileLyricsExpanded;
+    const publish = (value: number) =>
+      document.documentElement.style.setProperty("--audio-amplitude", value.toFixed(2));
     if (!isTauri() || !lyricsVisible || !player.isPlaying) {
-      setAudioAmplitude(0);
+      publish(0);
       return;
     }
     let active = true;
+    let pending = false;
     const readAmplitude = () => {
-      if (document.visibilityState !== "visible") return;
+      if (pending || document.visibilityState !== "visible") return;
+      pending = true;
       void api.audioAmplitude().then((value) => {
-        if (active) setAudioAmplitude(Math.max(0, Math.min(1, value)));
+        if (active) publish(Math.max(0, Math.min(1, value)));
       }).catch(() => {
-        if (active) setAudioAmplitude(0);
+        if (active) publish(0);
+      }).finally(() => {
+        pending = false;
       });
     };
     readAmplitude();
-    const timer = window.setInterval(readAmplitude, 50);
+    const timer = window.setInterval(readAmplitude, 100);
     return () => {
       active = false;
       window.clearInterval(timer);
+      publish(0);
     };
-  }, [fullModeLyrics, fullModeVisualizer, lyricsOpen, mobileLyricsExpanded, mobilePlayerLyricsOpen, player.isPlaying]);
+  }, [fullModeLyrics, lyricsOpen, mobileLyricsExpanded, mobilePlayerLyricsOpen, player.isPlaying]);
   useEffect(() => {
     saveStoredData("library-roots", JSON.stringify(roots));
   }, [roots]);
@@ -5169,7 +5174,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         } as CSSProperties
       }
     >
-      <EyePauseTracker active={player.isPlaying} fullMode={fullMode} />
       <svg className="mobile-svg-defs" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient
@@ -5654,7 +5658,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   offsetMs={lyricsOffsetMs}
                   source={lyricsSource}
                   loading={lyricsLoading}
-                  audioAmplitude={audioAmplitude}
                   visible={lyricsOpen}
                   onImported={(result) =>
                     handleLyricsImported(footerTrack.id, result)
@@ -7247,64 +7250,22 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   }
                   placement="full-mode"
                 />
-                <button className="full-mode-exit" onClick={toggleFullMode}>
-                  <Minimize2 size={17} />
-                  Exit full mode
+                <button
+                  className={`full-mode-queue-toggle ${fullModeSplitLyrics ? "active" : ""}`}
+                  aria-pressed={fullModeSplitLyrics}
+                  title={fullModeSplitLyrics ? "Use full-width lyrics" : "Show split lyrics layout"}
+                  onClick={() => {
+                    if (fullModeSplitLyrics) {
+                      setFullModeSplitLyrics(false);
+                      return;
+                    }
+                    setFullModeLyrics(true);
+                    setFullModeSplitLyrics(true);
+                  }}
+                >
+                  <Columns2 size={16} />
+                  <span>Split</span>
                 </button>
-                <div className="full-mode-view-picker" role="group" aria-label="Full mode view">
-                  <button
-                    className={!fullModeVisualizer && !fullModeLyrics ? "active" : ""}
-                    aria-pressed={!fullModeVisualizer && !fullModeLyrics}
-                    title="Show album art"
-                    onClick={() => {
-                      setFullModeVisualizer(false);
-                      setFullModeLyrics(false);
-                      setFullModeSplitLyrics(false);
-                    }}
-                  >
-                    <ImageIcon size={15} />
-                    <span>Album art</span>
-                  </button>
-                  <button
-                    className={fullModeVisualizer ? "active" : ""}
-                    aria-pressed={fullModeVisualizer}
-                    title="Show visualizer"
-                    onClick={() => {
-                      setFullModeVisualizer(true);
-                      setFullModeLyrics(false);
-                      setFullModeSplitLyrics(false);
-                    }}
-                  >
-                    <AudioLines size={15} />
-                    <span>Visualizer</span>
-                  </button>
-                  <button
-                    className={fullModeLyrics && !fullModeSplitLyrics ? "active" : ""}
-                    aria-pressed={fullModeLyrics && !fullModeSplitLyrics}
-                    title="Show lyrics"
-                    onClick={() => {
-                      setFullModeVisualizer(false);
-                      setFullModeLyrics(true);
-                      setFullModeSplitLyrics(false);
-                    }}
-                  >
-                    <Mic2 size={15} />
-                    <span>Lyrics</span>
-                  </button>
-                  <button
-                    className={fullModeSplitLyrics ? "active" : ""}
-                    aria-pressed={fullModeSplitLyrics}
-                    title="Show split lyrics layout"
-                    onClick={() => {
-                      setFullModeVisualizer(false);
-                      setFullModeLyrics(true);
-                      setFullModeSplitLyrics(true);
-                    }}
-                  >
-                    <Columns2 size={15} />
-                    <span>Split</span>
-                  </button>
-                </div>
                 <button
                   className="full-mode-queue-toggle"
                   aria-pressed={!fullModeSideCollapsed}
@@ -7315,18 +7276,15 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                   {fullModeSideCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
                   <span>{fullModeSideCollapsed ? "Show queue" : "Hide queue"}</span>
                 </button>
+                <button className="full-mode-exit" onClick={toggleFullMode}>
+                  <Minimize2 size={17} />
+                  Exit full mode
+                </button>
               </div>
             </header>
             <div className={`full-mode-layout ${fullModeSideCollapsed ? "side-collapsed" : ""}`}>
               <div className={`full-mode-main ${fullModeSplitLyrics && fullModeLyrics ? "is-split-lyrics" : ""}`}>
-                {fullModeVisualizer && footerTrack ? (
-                  <div className="full-mode-visualizer-wrap">
-                    <ParticleVisualizer
-                      bands={player.visualizerBands}
-                      playing={player.isPlaying}
-                    />
-                  </div>
-                ) : fullModeLyrics && footerTrack ? (
+                {fullModeLyrics && footerTrack ? (
                   <div className="full-mode-lyrics-wrap">
                     <LyricsView
                       track={footerTrack}
@@ -7336,7 +7294,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                       offsetMs={lyricsOffsetMs}
                       source={lyricsSource}
                       loading={lyricsLoading}
-                      audioAmplitude={audioAmplitude}
                       modeOverride={fullModeSplitLyrics ? "scroll" : undefined}
                       onImported={(result) =>
                         handleLyricsImported(footerTrack.id, result)
@@ -7416,7 +7373,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                     onRepeat={() => void run(api.repeat)}
                     lyricsActive={fullModeLyrics}
                     onLyrics={() => {
-                      setFullModeVisualizer(false);
                       setFullModeLyrics((open) => !open);
                       setFullModeSplitLyrics(false);
                     }}
@@ -8238,7 +8194,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             offsetMs={lyricsOffsetMs}
             source={lyricsSource}
             loading={lyricsLoading}
-            audioAmplitude={audioAmplitude}
             expanded
             onImported={(result) =>
               handleLyricsImported(footerTrack.id, result)
