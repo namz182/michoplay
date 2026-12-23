@@ -1873,9 +1873,11 @@ button:disabled {
 .lyrics-karaoke-line.active {
   z-index: 1;
   color: #f8f7f4;
+  font-weight: 820;
   opacity: 1;
   filter: none;
   transform: translateY(-3px) scale(1.04);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--brand-highlight) 28%, transparent);
 }
 .lyrics-karaoke-line span {
   display: inline-block;
@@ -1886,6 +1888,7 @@ button:disabled {
   opacity: 1;
   filter: brightness(1.14);
   transform: translateY(-2px) scale(1.04);
+  text-shadow: 0 0 14px color-mix(in srgb, var(--brand-highlight) 48%, transparent);
 }
 .lyrics-karaoke-line span.past {
   color: #fff;
@@ -2479,8 +2482,8 @@ button:disabled {
   justify-content: flex-start;
   align-content: center;
   justify-items: start;
-  gap: clamp(58px, 9vh, 112px);
-  padding: clamp(34px, 7vh, 76px) clamp(18px, 3vw, 48px);
+  gap: clamp(18px, 3vh, 38px);
+  padding: clamp(24px, 4vh, 46px) clamp(18px, 3vw, 48px);
   overflow-x: hidden;
   text-align: left;
   scroll-snap-type: none;
@@ -2490,8 +2493,8 @@ button:disabled {
   z-index: 0;
   flex: 0 0 auto;
   box-sizing: border-box;
-  margin-block: clamp(14px, 2.4vh, 28px);
-  padding-block: clamp(8px, 1.6vh, 18px);
+  margin-block: clamp(4px, 0.8vh, 10px);
+  padding-block: clamp(5px, 0.9vh, 10px);
   width: min(100%, 760px);
   color: rgba(248, 247, 244, 0.72);
   font-size: clamp(22px, 3.2vw, 38px);
@@ -2500,7 +2503,7 @@ button:disabled {
   text-align: left;
   transform-origin: left center;
   will-change: transform, opacity, filter;
-  transition: color 460ms cubic-bezier(0.22, 1, 0.36, 1), opacity 460ms ease, transform 520ms cubic-bezier(0.22, 1, 0.36, 1), filter 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1), filter 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .full-mode-main.is-split-lyrics .full-mode-lyrics-wrap .lyrics-scroll p.short {
   justify-self: center;
