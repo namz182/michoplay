@@ -387,6 +387,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const oauthCodesHandled = useRef(new Set<string>());
   const listeningFlushInFlight = useRef(false);
   const backendSyncInFlight = useRef(false);
+  const historyPullSignature = useRef<string | null>(null);
   const setMessage = useCallback((next: string) => {
     if (messageTimeout.current !== null) {
       window.clearTimeout(messageTimeout.current);
@@ -4212,6 +4213,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     saveStoredData(`account-library-${previous ?? "guest"}`, JSON.stringify({ playlists: current.playlists, favorites: current.favorites, listeningHistory: current.listeningHistory, cloudFavoriteIds: current.cloudFavoriteIds, cloudPlaylistSync: current.cloudPlaylistSync }));
     const library = stored<{ playlists: Playlist[]; favorites: number[]; listeningHistory: ListeningRecord[]; cloudFavoriteIds: typeof cloudFavoriteIds; cloudPlaylistSync: typeof cloudPlaylistSync }>(`account-library-${user?.id ?? "guest"}`, { playlists: [], favorites: [], listeningHistory: [], cloudFavoriteIds: {}, cloudPlaylistSync: {} });
     accountSessionRef.current = user?.id ?? null;
+    historyPullSignature.current = null;
     setPlaylists(library.playlists); setFavorites(library.favorites); setListeningHistory(library.listeningHistory);
     setCloudPlaylists([]); setCloudFavorites([]); setCloudFavoriteIds(library.cloudFavoriteIds ?? {}); setCloudPlaylistSync(library.cloudPlaylistSync ?? {}); cloudPlaylistSyncRef.current = library.cloudPlaylistSync ?? {};
     syncStateRef.current = { ...current, ...library, cloudFavoriteIds: library.cloudFavoriteIds ?? {}, cloudPlaylistSync: library.cloudPlaylistSync ?? {}, backendSettings: null };
@@ -4422,13 +4424,28 @@ export default function App({ initialTracks, cachedTracksRequest }: {
     if (settings.listening_history_enabled) {
       try {
         const identity = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+        // Index the library once. Scanning every track per event re-normalized both sides on each
+        // comparison, which pinned the main thread for seconds on large libraries. First match wins,
+        // matching the scan this replaces.
+        const trackByIdentity = new Map<string, Track>();
+        for (const track of localTracks) {
+          const key = `${identity(track.title)}\0${identity(track.artist)}`;
+          if (!trackByIdentity.has(key)) trackByIdentity.set(key, track);
+        }
         const historyByTrack = new Map<number, ListeningRecord>();
         let cursor: string | null = null;
+        let signature: string | null = null;
         for (let pageNumber = 0; pageNumber < 20; pageNumber += 1) {
           const page: { data: import("../lib/backend").RemoteListeningEvent[]; next_cursor: string | null } = await backendRequest(`/listening/history${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { token });
           if (!active()) return;
+          if (pageNumber === 0) {
+            // Newest event unchanged and the same library to match against, so re-walking every page
+            // would merge the identical result. Only committed after a full walk succeeds.
+            signature = `${page.data[0]?.started_at ?? ""}\0${localTracks.length}`;
+            if (signature === historyPullSignature.current) break;
+          }
           for (const event of page.data) {
-            const track = localTracks.find((item) => identity(item.title) === identity(event.title) && identity(item.artist) === identity(event.artist));
+            const track = trackByIdentity.get(`${identity(event.title)}\0${identity(event.artist)}`);
             if (!track) continue;
             const time = new Date(event.started_at).getTime();
             const existing = historyByTrack.get(track.id);
@@ -4443,6 +4460,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           if (!page.next_cursor || !page.data.length || page.next_cursor === cursor) break;
           cursor = page.next_cursor;
         }
+        historyPullSignature.current = signature;
         if (historyByTrack.size) {
           setListeningHistory((current) => {
             const merged = new Map(current.map((entry) => [entry.trackId, entry]));
