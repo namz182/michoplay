@@ -55,6 +55,8 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     appWebView = webView
+    // Replay starts local excerpts after asynchronous native preparation.
+    webView.settings.mediaPlaybackRequiresUserGesture = false
   }
 
   override fun onNewIntent(intent: Intent) {

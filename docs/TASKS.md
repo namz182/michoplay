@@ -75,3 +75,7 @@
 - **Alpha B:** tray, native media controls, mini-player, restore state.
 - **Beta:** EQ, ReplayGain, tested transitions, synchronized lyrics, statistics, visualizer.
 - **v1.0:** stable installers, accessibility, measured performance, signed updates, and documentation.
+
+## Replay implementation — 2026-12-02
+
+The native session ledger, time-filtered analytics, permanent Replay entry, complete nine-scene sequence, local privacy controls, and portrait video/PNG export with optional local music are implemented. TypeScript, ledger/model tests, native Rust tests, and Chromium interaction/export checks are available. TASK-027 remains open for supported-platform playback, Android lifecycle, and WebView/native-save acceptance. See [REPLAY.md](REPLAY.md). No production build or packaging was requested.

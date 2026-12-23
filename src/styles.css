@@ -439,6 +439,274 @@ button:disabled {
   background: rgba(255, 255, 255, 0.08);
   color: #fff;
 }
+.profile-menu-anchor {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+}
+.profile-avatar-button {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  overflow: hidden;
+  padding: 3px;
+  border: 2px solid #282a2a;
+  border-radius: 50%;
+  background: #151717;
+  cursor: pointer;
+}
+.profile-avatar-button:hover,
+.profile-avatar-button[aria-expanded="true"] {
+  border-color: #575c5b;
+}
+.profile-avatar-button img,
+.profile-avatar-picker img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #1c2423;
+  object-fit: cover;
+}
+.profile-avatar-button:focus-visible,
+.profile-menu-anchor button:focus-visible {
+  outline: 2px solid #96c6ff;
+  outline-offset: 2px;
+}
+.profile-menu-popover {
+  position: absolute;
+  z-index: 100;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(330px, calc(100vw - 18px));
+  max-height: min(82dvh, 620px);
+  overflow-y: auto;
+  padding: 7px 0;
+  border: 1px solid #383838;
+  border-radius: 7px;
+  background: #262626;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  color: #f4f4f4;
+}
+.profile-menu-popover > button {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: #f0f0f0;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.profile-menu-popover > button:hover {
+  background: #353535;
+}
+.profile-menu-popover > button svg {
+  color: #b7b7b7;
+}
+.profile-menu-popover > button small {
+  overflow: hidden;
+  max-width: 58%;
+  color: #aaa7ad;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-menu-chevron { transition: transform 150ms ease; }
+.profile-menu-chevron.is-open { transform: rotate(180deg); }
+.profile-menu-settings { padding: 2px 0 5px; border-top: 1px solid #3c3c3c; border-bottom: 1px solid #3c3c3c; background: #202020; }
+.profile-menu-settings > button { display: flex; width: 100%; min-height: 38px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px 0 26px; border: 0; background: transparent; color: #e2e0e3; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.profile-menu-settings > button:hover { background: #303030; }
+.profile-menu-settings > button:disabled { opacity: .45; cursor: not-allowed; }
+.profile-menu-rule {
+  height: 1px;
+  margin: 5px 0;
+  background: #3c3c3c;
+}
+.profile-auth-overlay {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(7px);
+}
+.profile-auth-dialog {
+  position: relative;
+  display: grid;
+  width: min(410px, 100%);
+  gap: 20px;
+  padding: 24px;
+  border: 1px solid #3b3d3d;
+  border-radius: 20px;
+  background: #1d1f1f;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+  color: #f5f5f5;
+}
+.profile-auth-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.profile-auth-mark {
+  width: 42px;
+  height: 42px;
+  padding: 3px;
+  border: 1px solid #414544;
+  border-radius: 50%;
+  background: #151717;
+  object-fit: cover;
+}
+.profile-auth-close {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #b7baba;
+  cursor: pointer;
+}
+.profile-auth-close:hover { background: #303333; color: #fff; }
+.profile-auth-close:disabled { cursor: default; opacity: 0.45; }
+.profile-auth-copy { display: grid; gap: 8px; }
+.profile-auth-copy h2 { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -0.03em; }
+.profile-auth-copy p { margin: 0; color: #aaaead; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.profile-auth-status {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 13px;
+  border: 1px solid #333837;
+  border-radius: 11px;
+  background: #171919;
+  color: #d3d8d6;
+  font-size: 13px;
+}
+.profile-auth-status.error { border-color: rgba(235, 112, 112, 0.35); color: #ffb4b4; }
+.profile-auth-spinner { flex: 0 0 auto; animation: spin 0.9s linear infinite; }
+.profile-auth-waiting-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--brand-highlight, #8ed8b0); box-shadow: 0 0 0 4px rgba(142, 216, 176, 0.12); }
+.profile-auth-retry {
+  min-height: 42px;
+  border: 1px solid #565b59;
+  border-radius: 10px;
+  background: #292d2c;
+  color: #f5f5f5;
+  font: inherit;
+  cursor: pointer;
+}
+.profile-auth-retry:hover { background: #353a38; }
+.profile-menu-switch {
+  display: inline-flex;
+  width: 29px;
+  height: 16px;
+  align-items: center;
+  padding: 2px;
+  border-radius: 10px;
+  background: #555;
+  transition: background 150ms ease;
+}
+.profile-menu-switch i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 150ms ease;
+}
+.profile-menu-switch.on {
+  background: var(--brand-gradient);
+}
+.profile-menu-switch.on i {
+  transform: translateX(13px);
+}
+.profile-menu-notice {
+  margin: 4px 12px 6px;
+  padding: 9px 10px;
+  border-radius: 5px;
+  background: #303030;
+  color: #c5c5c5;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.profile-editor {
+  display: grid;
+  gap: 14px;
+  padding: 12px 14px 14px;
+}
+.profile-menu-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.profile-menu-heading button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #ccc;
+}
+.profile-editor label {
+  display: grid;
+  gap: 7px;
+  color: #c7c7c7;
+  font-size: 12px;
+}
+.profile-editor input {
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #4a4a4a;
+  border-radius: 5px;
+  background: #1b1b1b;
+  color: white;
+  font: inherit;
+}
+.profile-avatar-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.profile-avatar-picker img {
+  width: 46px;
+  height: 46px;
+  border: 1px solid #444;
+}
+.profile-avatar-picker button,
+.profile-save-button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid #4b4b4b;
+  border-radius: 5px;
+  background: #333;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.profile-save-button {
+  border-color: #e5e5e5;
+  background: #eee;
+  color: #171717;
+  font-weight: 650;
+}
 .topbar-title {
   display: none;
   color: var(--text);
@@ -457,6 +725,9 @@ button:disabled {
   border-radius: 999px;
   background: #1a191c;
   color: #b5b0ba;
+}
+.topbar .search-box {
+  background: rgba(255, 255, 255, 0.08);
 }
 .global-search {
   position: relative;
@@ -853,6 +1124,15 @@ button:disabled {
   background: transparent;
   color: #c4c0c7;
 }
+.playlist-download-control {
+  color: #e1dfe3;
+}
+.playlist-download-control:hover:not(:disabled) {
+  color: #fff;
+}
+.playlist-download-control:disabled {
+  opacity: 0.42;
+}
 .soft-button:disabled {
   opacity: 0.62;
 }
@@ -1090,69 +1370,23 @@ button:disabled {
 .primary-button:disabled {
   opacity: 0.6;
 }
-.startup-loading {
+.app-boot {
   position: fixed;
-  z-index: 1000;
   inset: 0;
-  display: none;
-  place-items: center;
-  padding: 24px;
-  background: rgba(9, 9, 11, 0.96);
-  color: #f7f5f8;
-  backdrop-filter: blur(18px);
-}
-.startup-loading-card {
   display: grid;
-  width: min(420px, 100%);
-  grid-template-columns: 48px minmax(0, 1fr) 24px;
+  place-items: center;
+  background: #101514;
+}
+.startup-library-status {
+  display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 18px;
-  background: rgba(29, 27, 30, 0.98);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  gap: 10px;
+  padding: 12px 0;
+  color: #b5b0ba;
+  font-size: 13px;
 }
-.startup-loading-mark {
-  display: grid;
-  width: 48px;
-  height: 48px;
-  place-items: center;
-  border-radius: 15px;
-  background: var(--brand-gradient);
-  color: #302b38;
-}
-.startup-loading-copy {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
-}
-.startup-loading-copy strong {
-  color: #f7f5f8;
-  font-size: 15px;
-  font-weight: 800;
-}
-.startup-loading-copy span {
-  overflow: hidden;
-  color: #c1bbc4;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.startup-loading-copy small {
-  color: #8f8994;
-  font-size: 10px;
-}
-.startup-loading-spinner {
-  width: 20px;
-  height: 20px;
-  border: 2px solid rgba(255, 255, 255, 0.18);
-  border-top-color: var(--brand-highlight);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-.android-app .startup-loading {
-  display: none;
+.startup-library-status .loading-indicator {
+  flex-shrink: 0;
 }
 .loading-indicator {
   width: 19px;
@@ -1166,6 +1400,13 @@ button:disabled {
   to {
     transform: rotate(360deg);
   }
+}
+@media (max-width: 480px) {
+  .profile-auth-overlay { padding: 14px; }
+  .profile-auth-dialog { gap: 18px; padding: 20px; border-radius: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-auth-spinner { animation: none; }
 }
 .selected-folder {
   max-width: 70%;
@@ -4641,6 +4882,99 @@ button:disabled {
     height: 29px;
   }
 }
+
+/* Discover search, browse entry, and home shelf */
+.topbar .global-search-wrap {
+  display: flex;
+  width: min(466px, 70%);
+  max-width: 466px;
+  min-width: 0;
+  flex: 0 1 466px;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto;
+}
+.topbar .global-search-wrap .global-search {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  flex: 1;
+  margin: 0;
+}
+.global-search-browse {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e4e0e7;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.global-search-browse:hover,
+.global-search-browse:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  transform: scale(1.04);
+}
+.home-discover-shelf { margin: 24px 0 27px; }
+.home-discover-prompts { gap: 12px; }
+.home-discover-card {
+  position: relative;
+  display: flex;
+  flex: 0 0 clamp(184px, 22cqi, 220px);
+  min-height: 146px;
+  align-items: flex-start;
+  padding: 16px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--brand-highlight) 28%, var(--surface-soft));
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.home-discover-card:nth-child(even) { background: color-mix(in srgb, var(--blush) 28%, var(--surface-soft)); }
+.home-discover-card:hover { filter: brightness(.96); }
+.home-discover-card strong {
+  position: relative;
+  z-index: 1;
+  max-width: 62%;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: normal;
+}
+.home-discover-card-art {
+  position: absolute;
+  right: 13px;
+  bottom: -19px;
+  display: grid;
+  width: 108px;
+  height: 124px;
+  place-items: center;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  box-shadow: 0 4px 10px #0003;
+  transform: rotate(12deg);
+}
+.home-discover-card:nth-child(odd) .home-discover-card-art { color: color-mix(in srgb, var(--blush) 74%, var(--surface-soft)); }
+.home-discover-card:nth-child(even) .home-discover-card-art { color: color-mix(in srgb, var(--brand-highlight) 74%, var(--surface-soft)); }
+@media (max-width: 560px) {
+  .home-discover-card { flex-basis: 184px; min-height: 132px; padding: 13px; }
+  .home-discover-card strong { font-size: 15px; }
+  .home-discover-card-art { right: 10px; bottom: -18px; width: 96px; height: 110px; }
+}
+@media (max-width: 560px) {
+  .topbar .global-search-wrap { width: auto; max-width: none; flex: 1 1 auto; gap: 5px; margin: 0 0 0 6px; }
+  .global-search-browse { width: 34px; height: 34px; flex-basis: 34px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .global-search-browse { transition: none; animation: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -5124,10 +5458,14 @@ body.resizing {
 .app-notification-badge.scanning {
   background: rgba(36, 35, 38, 0.99);
 }
+.app-notification-action:disabled { opacity: .4; cursor: default; }
 .app-notification-spinner {
   width: 15px;
   height: 15px;
   flex: 0 0 15px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-notification-spinner { animation: none; }
 }
 .app-notification-copy {
   min-width: 0;
@@ -5476,6 +5814,63 @@ body.resizing {
 .playlist-dialog > .primary-button {
   justify-content: center;
   justify-self: end;
+}
+.sync-issues-dialog {
+  width: min(460px, 100%);
+  max-height: min(80dvh, 560px);
+  overflow-y: auto;
+}
+.sync-issues-empty {
+  margin: 0;
+  color: #b8afc1;
+  font-size: 13px;
+}
+.sync-issues-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sync-issue-row {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(235, 112, 112, 0.25);
+  border-radius: 8px;
+  background: rgba(235, 112, 112, 0.08);
+}
+.sync-issue-copy {
+  display: grid;
+  gap: 4px;
+}
+.sync-issue-copy strong {
+  color: #f0f0f0;
+  font-size: 13px;
+}
+.sync-issue-copy span {
+  color: #ffb4b4;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.sync-issue-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sync-issue-actions button {
+  padding: 6px 12px;
+  border: 1px solid #454545;
+  border-radius: 999px;
+  background: #292929;
+  color: #f4f4f4;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sync-issue-actions button:hover {
+  background: #363636;
 }
 .metadata-dialog {
   width: min(480px, 100%);
@@ -7726,6 +8121,15 @@ body:has(.android-app),
   align-items: center;
   gap: 10px;
 }
+.android-app .mobile-header{flex-basis:58px;gap:8px;padding-inline:14px}
+.android-app .mobile-header:has(.profile-menu-mobile-popover){z-index:1201}
+.android-app .mobile-header-title{gap:8px}
+.android-app .mobile-header-title .brand-mark{width:30px;height:30px;flex-basis:30px}
+.android-app .mobile-header-title .brand-mark svg{width:16px;height:16px}
+.android-app .mobile-header-title h1{font-size:19px;letter-spacing:-.45px}
+.android-app .mobile-header-actions{gap:4px}
+.android-app .mobile-icon-button{width:34px;height:38px}
+.android-app .mobile-profile-avatar-button{width:34px;height:34px;flex-basis:34px;padding:2px}
 .mobile-icon-button {
   display: grid;
   width: 38px;
@@ -9676,10 +10080,10 @@ body:has(.android-app),
   white-space: nowrap;
 }
 .mobile-nav-search {
-  position: fixed;
+  position: absolute;
   z-index: 50;
-  right: 10px;
-  bottom: calc(12px + env(safe-area-inset-bottom));
+  right: -66px;
+  bottom: 0;
   display: grid;
   width: 56px;
   height: 56px;
@@ -9698,6 +10102,16 @@ body:has(.android-app),
 .mobile-nav-search.settings-open {
   display: none;
 }
+@media (orientation: portrait) and (max-width: 759px) {
+  .android-app .mobile-nav-search {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 5px 18px rgba(0, 0, 0, 0.34);
+  }
+  .android-app .mobile-nav-search > svg {
+    width: 21px;
+    height: 21px;
+  }
+}
 .mobile-player-screen {
   position: fixed;
   z-index: 60;
@@ -9712,6 +10126,13 @@ body:has(.android-app),
   padding: calc(env(safe-area-inset-top) + 7px) 24px
     calc(env(safe-area-inset-bottom) + 12px);
   background: #1b191b;
+}
+.mobile-player-body {
+  display: contents;
+}
+.mobile-player-art-column,
+.mobile-player-controls-column {
+  display: contents;
 }
 .mobile-player-top {
   display: grid;
@@ -9841,7 +10262,7 @@ body:has(.android-app),
 .mobile-player-art-swipe.is-dragging .mobile-player-cover-button {
   transition: none;
 }
-.mobile-player-screen > .lyrics-current-preview {
+.mobile-player-art-column > .lyrics-current-preview {
   display: -webkit-box;
   width: 100%;
   min-width: 0;
@@ -9862,7 +10283,7 @@ body:has(.android-app),
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.mobile-player-screen > .lyrics-current-preview:active {
+.mobile-player-art-column > .lyrics-current-preview:active {
   color: #fff;
 }
 .mobile-player-cover-button .mobile-player-cover {
@@ -9939,8 +10360,7 @@ body:has(.android-app),
 .mobile-player-actions.has-lyrics > .mobile-player-timer {
   justify-self: center;
 }
-.mobile-player-actions.has-lyrics > .mobile-lyrics-trigger {
-  justify-self: center;
+.mobile-player-actions.has-lyrics > .mobile-lyrics-trigger.active {
   color: var(--brand-highlight);
 }
 .mobile-player-actions.has-lyrics > button:last-child {
@@ -10306,6 +10726,123 @@ body:has(.android-app),
   flex-basis: 18px;
   margin-bottom: 7px;
 }
+/*
+ * Only the handle drags this sheet: scrolling a long playlist list used to drag
+ * the sheet away and swallow the tap that followed.
+ */
+.mobile-playlist-sheet {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(
+    76dvh,
+    820px,
+    calc(100dvh - max(env(safe-area-inset-top), 24px) - 8px)
+  );
+  min-height: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 16px calc(env(safe-area-inset-bottom) + 15px);
+  border-radius: 22px 22px 0 0;
+  background: #242225;
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.28);
+  transform: translate3d(0, var(--mobile-sheet-drag, 0px), 0);
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mobile-playlist-sheet > .mobile-sheet-handle {
+  height: 18px;
+  flex: 0 0 18px;
+  margin-bottom: 3px;
+}
+.mobile-playlist-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+.mobile-playlist-heading h2 {
+  margin: 0;
+  font-size: 21px;
+  letter-spacing: -0.5px;
+}
+.mobile-playlist-heading small {
+  display: block;
+  overflow: hidden;
+  max-width: 62vw;
+  color: #b6b1ba;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-playlist-sheet .playlist-find {
+  min-height: 44px;
+  flex: 0 0 auto;
+}
+.mobile-playlist-sheet .playlist-find input {
+  font-size: 14px;
+}
+.mobile-playlist-new {
+  display: flex;
+  min-height: 48px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 11px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #343236;
+  color: var(--brand-highlight);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+}
+.mobile-playlist-options {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 1px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.mobile-playlist-options button {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 11px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #f3f0f4;
+  text-align: left;
+}
+.mobile-playlist-options button:active {
+  background: rgba(255, 255, 255, 0.07);
+}
+.mobile-playlist-options button > span {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.mobile-playlist-options strong {
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-playlist-options small {
+  color: #b6b1ba;
+  font-size: 12px;
+}
+.mobile-playlist-added {
+  flex: 0 0 auto;
+  color: var(--brand-highlight);
+}
 .mobile-sheet-handle {
   width: 38px;
   height: 16px;
@@ -10410,17 +10947,54 @@ body:has(.android-app),
 }
 .mobile-queue-row {
   --queue-shift-y: 0px;
+  --queue-swipe-x: 0px;
+  --queue-swipe-progress: 0;
   position: relative;
   display: flex;
   min-height: 60px;
   align-items: center;
   gap: 10px;
-  transform: translate3d(0, var(--queue-shift-y), 0);
+  transform: translate3d(var(--queue-swipe-x), var(--queue-shift-y), 0);
   transition:
     transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
     opacity 180ms ease,
     box-shadow 180ms ease;
   will-change: transform;
+}
+/* Swipe a row sideways to drop that song from the queue. */
+.mobile-queue-swipe-hint {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: rgba(227, 91, 91, calc(0.18 + 0.3 * var(--queue-swipe-progress)));
+  color: #ffd3d3;
+  opacity: var(--queue-swipe-progress);
+  pointer-events: none;
+  /* Cancels the row's slide so the affordance stays put underneath it. */
+  transform: translate3d(calc(-1 * var(--queue-swipe-x)), 0, 0);
+}
+.mobile-queue-swipe-hint svg:last-child {
+  margin-left: auto;
+}
+/* Only the icon in the strip the row uncovered should show. */
+.mobile-queue-row.swipe-left .mobile-queue-swipe-hint svg:first-child,
+.mobile-queue-row.swipe-right .mobile-queue-swipe-hint svg:last-child {
+  visibility: hidden;
+}
+.mobile-queue-row.swiping .mobile-queue-swipe-hint,
+.mobile-queue-row.swipe-releasing .mobile-queue-swipe-hint {
+  display: flex;
+}
+.mobile-queue-row.swiping {
+  transition: none;
+}
+.mobile-queue-row.swipe-releasing {
+  transition: transform 190ms cubic-bezier(0.3, 0, 0.2, 1);
 }
 .mobile-queue-row > span:nth-child(2),
 .mobile-queue-song > span:last-child {
@@ -10504,6 +11078,8 @@ body:has(.android-app),
   flex: 1;
   align-items: center;
   gap: 10px;
+  /* Vertical scrolling stays native; sideways gestures reach the swipe handler. */
+  touch-action: pan-y;
   padding: 0;
   border: 0;
   background: transparent;
@@ -10525,6 +11101,13 @@ body:has(.android-app),
   border: 0;
   background: transparent;
   color: #dedbe0;
+}
+.mobile-queue-order button.mobile-queue-remove {
+  color: #f0b0b0;
+}
+.mobile-queue-order button.mobile-queue-actions {
+  width: 32px;
+  color: #bdb8c3;
 }
 .mobile-queue-drag-handle {
   touch-action: none;
@@ -11036,9 +11619,14 @@ body:has(.android-app),
 @media (prefers-reduced-motion: reduce) {
   .mobile-library-action-sheet,
   .mobile-queue-sheet,
+  .mobile-playlist-sheet,
   .mobile-sleep-timer-sheet,
   .mobile-control-sheet,
   .mobile-action-sheet {
+    transition: none;
+  }
+  .mobile-queue-row,
+  .mobile-queue-row.swipe-releasing {
     transition: none;
   }
 }
@@ -11708,24 +12296,6 @@ body:has(.android-app),
   }
   .transport-buttons {
     gap: 5px;
-  }
-}
-@media (max-width: 560px) {
-  .startup-loading {
-    align-items: end;
-    padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
-    background: rgba(9, 9, 11, 0.88);
-  }
-  .startup-loading-card {
-    grid-template-columns: 42px minmax(0, 1fr) 20px;
-    gap: 11px;
-    padding: 14px;
-    border-radius: 16px;
-  }
-  .startup-loading-mark {
-    width: 42px;
-    height: 42px;
-    border-radius: 13px;
   }
 }
 
@@ -12591,4 +13161,789 @@ body:has(.android-app),
     transform: none;
     transition: none;
   }
+}
+/* Short landscape screens use a persistent navigation and playback rail. */
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) {
+  .android-app {
+    --mobile-rail-width: clamp(190px, 23vw, 236px);
+  }
+  .android-app .workspace {
+    margin-left: var(--mobile-rail-width);
+  }
+  .android-app .content-scroll {
+    padding-bottom: calc(28px + env(safe-area-inset-bottom));
+  }
+  .android-app .mobile-bottom-nav {
+    position: fixed;
+    top: 0;
+    right: auto;
+    bottom: auto;
+    left: 0;
+    display: flex !important;
+    width: var(--mobile-rail-width);
+    height: auto;
+    max-height: calc(100% - 80px - env(safe-area-inset-bottom));
+    min-height: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: max(env(safe-area-inset-top), 12px) 12px 10px;
+    border: 0;
+    border-right: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .android-app .mobile-bottom-nav button {
+    display: grid;
+    width: 100%;
+    min-height: 42px;
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-content: center;
+    align-items: center;
+    justify-items: start;
+    gap: 8px;
+    padding: 0 8px;
+    border-radius: 9px;
+    text-align: left;
+  }
+  .android-app .mobile-bottom-nav > button:not(.mobile-nav-search) {
+    order: 2;
+  }
+  .android-app .mobile-bottom-nav > button:first-child {
+    order: 0;
+  }
+  .android-app .mobile-bottom-nav button span {
+    max-width: 100%;
+    font-size: 13px;
+  }
+  .android-app .mobile-bottom-nav .mobile-nav-search {
+    position: static;
+    order: 1;
+    right: auto;
+    bottom: auto;
+    width: 100%;
+    height: 42px;
+    background: transparent;
+    box-shadow: none;
+    color: #aaa6af;
+    backdrop-filter: none;
+  }
+  .android-app .mobile-bottom-nav .mobile-nav-search.active {
+    background: rgba(255, 255, 255, 0.07);
+    color: #fff;
+  }
+  .android-app .mobile-bottom-nav .mobile-nav-search span {
+    display: block;
+  }
+  .android-app .mobile-bottom-scrim {
+    display: none;
+  }
+  .android-app .mobile-mini-player {
+    right: auto;
+    bottom: calc(9px + env(safe-area-inset-bottom));
+    left: 12px;
+    display: flex;
+    width: calc(var(--mobile-rail-width) - 24px);
+    height: 58px;
+    min-height: 58px;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 7px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    background: #1a1a1c;
+    backdrop-filter: none;
+  }
+  .android-app .mobile-mini-track {
+    width: auto;
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: 7px;
+  }
+  .android-app .mobile-mini-cover {
+    width: 36px;
+    height: 36px;
+    flex-basis: 36px;
+  }
+  .android-app .mobile-mini-track strong {
+    font-size: 11px;
+  }
+  .android-app .mobile-mini-track small {
+    font-size: 9px;
+  }
+  .android-app .mobile-mini-action,
+  .android-app .mobile-mini-skip {
+    display: none;
+  }
+  .android-app .mobile-mini-progress {
+    right: 10px;
+    bottom: 3px;
+    left: 10px;
+    height: 2px;
+  }
+  .android-app .mobile-mini-play {
+    width: 34px;
+    height: 40px;
+    flex: 0 0 34px;
+  }
+  .android-app .mobile-mini-play svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+
+/* Tablet screens keep navigation and playback docked without covering content. */
+@media (min-width: 760px) and (min-height: 600px) {
+  .android-app .content-scroll {
+    padding-bottom: calc(98px + env(safe-area-inset-bottom));
+  }
+  .android-app .mobile-bottom-nav {
+    position: fixed;
+    top: auto;
+    right: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 16px;
+    display: grid !important;
+    width: calc(55% - 24px);
+    height: 64px;
+    max-height: none;
+    min-height: 64px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 3px;
+    overflow: visible;
+    padding: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 14px;
+    background: rgba(28, 28, 30, 0.97);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+    backdrop-filter: blur(16px);
+  }
+  .android-app .mobile-bottom-nav button {
+    display: grid;
+    width: auto;
+    min-height: 52px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    justify-items: center;
+    gap: 3px;
+    padding: 2px 3px;
+    border-radius: 10px;
+    text-align: center;
+  }
+  .android-app .mobile-bottom-nav > button:not(.mobile-nav-search) {
+    order: 2;
+  }
+  .android-app .mobile-bottom-nav > button:first-child {
+    order: 0;
+  }
+  .android-app .mobile-bottom-nav button span {
+    font-size: 10px;
+  }
+  .android-app .mobile-bottom-nav .mobile-nav-search {
+    position: static;
+    right: auto;
+    bottom: auto;
+    width: auto;
+    height: auto;
+    min-height: 52px;
+    background: transparent;
+    box-shadow: none;
+    color: #aaa6af;
+    backdrop-filter: none;
+  }
+  .android-app .mobile-bottom-nav .mobile-nav-search.active {
+    background: rgba(255, 255, 255, 0.07);
+    color: #fff;
+  }
+  .android-app .mobile-bottom-nav .mobile-nav-search span {
+    display: block;
+  }
+  .android-app .mobile-nav-search.settings-open {
+    display: none;
+  }
+  .android-app .mobile-mini-player {
+    right: 16px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 55%;
+    min-height: 64px;
+    height: 64px;
+    gap: 4px;
+    padding: 7px 10px 9px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 14px;
+    background: rgba(28, 28, 30, 0.97);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+    backdrop-filter: blur(16px);
+  }
+  .android-app .mobile-mini-cover {
+    width: 48px;
+    height: 48px;
+    flex-basis: 48px;
+  }
+  .android-app .mobile-mini-action,
+  .android-app .mobile-mini-play,
+  .android-app .mobile-mini-skip {
+    width: 34px;
+    flex-basis: 34px;
+  }
+  .android-app .mobile-mini-progress {
+    right: 13px;
+    bottom: 5px;
+    left: 13px;
+  }
+  .android-app .home-quick-grid.home-library-links {
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  }
+  .android-app .folder-grid {
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  }
+  .android-app .media-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .android-app.mobile-player-open .workspace {
+    width: 57%;
+  }
+  .android-app.mobile-player-open .mobile-bottom-nav {
+    width: calc(57% - 28px);
+  }
+  .android-app.mobile-player-open .mobile-player-screen {
+    top: max(env(safe-area-inset-top), 12px);
+    right: 12px;
+    bottom: max(env(safe-area-inset-bottom), 12px);
+    left: auto;
+    width: 41%;
+    padding: 10px clamp(18px, 2.4vw, 30px) 14px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 18px;
+    background: #1b191b;
+  }
+}
+
+/* On wider tablets, keep artwork left and all playback controls to its right. */
+@media (min-width: 900px) and (min-height: 600px) {
+  .android-app.mobile-player-open .workspace {
+    width: 52%;
+  }
+  .android-app.mobile-player-open .mobile-bottom-nav {
+    width: calc(52% - 28px);
+  }
+  .android-app.mobile-player-open .mobile-player-screen {
+    width: 46%;
+    padding-inline: clamp(14px, 2vw, 28px);
+  }
+  .android-app.mobile-player-open .mobile-player-body {
+    display: grid;
+    min-height: 0;
+    flex: 1 1 auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(12px, 1.8vw, 24px);
+  }
+  .android-app.mobile-player-open .mobile-player-art-column,
+  .android-app.mobile-player-open .mobile-player-controls-column {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .android-app.mobile-player-open .mobile-player-art-column {
+    height: 100%;
+  }
+  .android-app.mobile-player-open .mobile-player-art-swipe {
+    width: 100%;
+    flex: 1 1 0;
+  }
+  .android-app.mobile-player-open .mobile-player-cover-button,
+  .android-app.mobile-player-open .mobile-player-swipe-preview {
+    width: min(100%, 42vh, 440px);
+  }
+  .android-app.mobile-player-open .mobile-player-track {
+    grid-template-columns: minmax(0, 1fr) 36px;
+    gap: 2px;
+    margin-top: 0;
+  }
+  .android-app.mobile-player-open .mobile-player-track button {
+    width: 36px;
+    height: 40px;
+  }
+  .android-app.mobile-player-open .mobile-player-track strong {
+    font-size: clamp(15px, 1.65vw, 20px);
+  }
+  .android-app.mobile-player-open .mobile-player-track .mobile-player-track-meta,
+  .android-app.mobile-player-open .mobile-player-track .mobile-player-track-meta > span:last-child {
+    font-size: clamp(12px, 1.25vw, 14px);
+  }
+  .android-app.mobile-player-open .mobile-seek {
+    gap: 4px;
+    margin-top: 14px;
+  }
+  .android-app.mobile-player-open .mobile-player-controls {
+    margin: 12px 0 8px;
+  }
+  .android-app.mobile-player-open .mobile-player-controls button {
+    width: clamp(31px, 3.6vw, 38px);
+    height: 46px;
+  }
+  .android-app.mobile-player-open .mobile-player-controls button svg {
+    width: 21px;
+    height: 21px;
+  }
+  .android-app.mobile-player-open .mobile-player-controls .mobile-big-play {
+    width: 54px;
+    height: 54px;
+  }
+  .android-app.mobile-player-open .mobile-player-controls .mobile-big-play svg {
+    width: 24px;
+    height: 24px;
+  }
+  .android-app.mobile-player-open .mobile-player-actions {
+    margin: 0;
+  }
+  .android-app.mobile-player-open .mobile-player-actions.has-lyrics {
+    max-width: none;
+  }
+  .android-app.mobile-player-open .mobile-player-actions > button {
+    width: clamp(31px, 3.6vw, 36px);
+    height: 40px;
+  }
+  .android-app.mobile-player-open .mobile-player-actions > button svg {
+    width: 19px;
+    height: 19px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 900px) {
+  .android-app.mobile-player-open .mobile-player-body {
+    display: grid;
+    min-height: 0;
+    flex: 1 1 auto;
+    grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr);
+    align-items: center;
+    gap: clamp(18px, 3vw, 42px);
+  }
+  .android-app.mobile-player-open .mobile-player-art-column,
+  .android-app.mobile-player-open .mobile-player-controls-column {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .android-app.mobile-player-open .mobile-player-art-column {
+    height: 100%;
+  }
+  .android-app.mobile-player-open .mobile-player-art-swipe {
+    width: 100%;
+    flex: 1 1 0;
+  }
+  .android-app.mobile-player-open .mobile-player-cover-button,
+  .android-app.mobile-player-open .mobile-player-swipe-preview {
+    width: min(100%, 56vh, 440px);
+  }
+  .android-app.mobile-player-open .mobile-player-track {
+    margin-top: 0;
+  }
+  .android-app.mobile-player-open .mobile-seek {
+    margin-top: 8px;
+  }
+  .android-app.mobile-player-open .mobile-player-controls {
+    margin: 6px 0 3px;
+  }
+  .android-app.mobile-player-open .mobile-player-controls .mobile-big-play {
+    width: 52px;
+    height: 52px;
+  }
+  .android-app.mobile-player-open .mobile-player-actions {
+    margin: 0;
+  }
+}
+
+@media (min-width: 1040px) and (min-height: 600px) {
+  .android-app .media-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.mobile-nav-search span {
+  display: none;
+}
+
+@media (orientation: landscape) {
+  .android-app .mobile-bottom-nav button.active,
+  .android-app .mobile-bottom-nav .mobile-nav-search.active {
+    background: transparent;
+    box-shadow: none;
+    color: #fff;
+  }
+}
+
+@media (orientation: landscape) and (max-width: 599px) {
+  .android-app .mobile-bottom-nav {
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .android-app .mobile-bottom-nav > button:not(.mobile-nav-search) {
+    gap: 1px;
+    padding-inline: 1px;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 760px) and (min-height: 600px) {
+  .android-app .mobile-bottom-nav {
+    gap: 2px;
+  }
+  .android-app .mobile-bottom-nav button {
+    gap: 2px;
+    padding: 1px 2px;
+  }
+}
+
+/* The floating search action reads as part of the navigation bar, so it carries
+   the nav's own background and icon colour rather than a lighter surfaced fill.
+   Scoped to portrait phones; the landscape and tablet rails render it inline in
+   the nav and style it alongside the other buttons. */
+@media (orientation: portrait) and (max-width: 759px) {
+  .android-app .mobile-bottom-nav .mobile-nav-search {
+    border: 0;
+    background: rgba(12, 12, 13, 0.96);
+    box-shadow: none;
+    color: #aaa6af;
+  }
+  .android-app .mobile-bottom-nav .mobile-nav-search.active {
+    background: rgba(12, 12, 13, 0.96);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+}
+
+/* Landscape sheets stay centered and sized to the available height. */
+@media (orientation: landscape) {
+  .android-app .mobile-sheet-layer {
+    align-items: center;
+    justify-content: center;
+    padding: max(env(safe-area-inset-top), 12px)
+      max(env(safe-area-inset-right), 12px)
+      max(env(safe-area-inset-bottom), 12px)
+      max(env(safe-area-inset-left), 12px);
+  }
+  .android-app .mobile-library-action-sheet,
+  .android-app .mobile-queue-sheet,
+  .android-app .mobile-playlist-sheet,
+  .android-app .mobile-sleep-timer-sheet,
+  .android-app .mobile-control-sheet,
+  .android-app .mobile-equalizer-sheet {
+    max-height: min(
+      90dvh,
+      calc(
+        100dvh - max(env(safe-area-inset-top), 12px) -
+          max(env(safe-area-inset-bottom), 12px) - 24px
+      )
+    );
+    border-radius: 18px;
+    padding-bottom: max(env(safe-area-inset-bottom), 12px);
+  }
+  .android-app .mobile-library-action-sheet {
+    width: min(540px, 100%);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 1px;
+    padding: 3px 6px max(env(safe-area-inset-bottom), 10px);
+  }
+  .android-app .mobile-library-action-sheet h2 {
+    grid-column: 1 / -1;
+    margin-block: 0 2px;
+    font-size: 17px;
+  }
+  .android-app .mobile-library-action-sheet > .mobile-sheet-handle,
+  .android-app .mobile-sleep-timer-sheet > .mobile-sheet-handle {
+    grid-column: 1 / -1;
+  }
+  .android-app .mobile-library-action-sheet > button {
+    min-height: 40px;
+    gap: 6px;
+    padding: 3px 7px;
+    border: 0;
+    border-radius: 8px;
+    transition: background-color 0.16s ease;
+  }
+  .android-app .mobile-queue-sheet {
+    width: min(820px, 100%);
+    overflow: hidden;
+    padding: 3px 14px max(env(safe-area-inset-bottom), 10px);
+  }
+  .android-app .mobile-playlist-sheet {
+    width: min(620px, 100%);
+    overflow: hidden;
+    padding: 3px 14px max(env(safe-area-inset-bottom), 10px);
+  }
+  .android-app .mobile-queue-sheet > .mobile-sheet-handle {
+    margin-bottom: 3px;
+  }
+  .android-app .mobile-queue-heading {
+    gap: 8px;
+    padding-bottom: 4px;
+  }
+  .android-app .mobile-queue-heading h2 {
+    font-size: 19px;
+  }
+  .android-app .mobile-queue-current-sticky {
+    margin-inline: -14px;
+    padding: 2px 14px 6px;
+  }
+  .android-app .mobile-sleep-timer-sheet {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    width: min(520px, 100%);
+    overflow-y: auto;
+    padding: 3px 8px max(env(safe-area-inset-bottom), 10px);
+  }
+  .android-app .mobile-sleep-timer-sheet h2 {
+    grid-column: 1 / -1;
+    padding-bottom: 4px;
+  }
+  .android-app .mobile-sleep-timer-sheet > button {
+    min-height: 36px;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .android-app .mobile-sleep-timer-sheet > button.sleep-timer-cancel {
+    grid-column: 1 / -1;
+  }
+  .android-app .mobile-control-sheet,
+  .android-app .mobile-equalizer-sheet {
+    width: min(560px, 100%);
+    overflow-y: auto;
+    border-radius: 18px;
+    padding: 10px 16px max(env(safe-area-inset-bottom), 12px);
+  }
+  .android-app .mobile-control-sheet h2 {
+    margin: 0 0 10px;
+  }
+  .android-app .mobile-control-volume {
+    padding: 6px 0 10px;
+  }
+  .android-app .mobile-action-sheet {
+    inset: 50% auto auto 50% !important;
+    width: min(620px, calc(100vw - 40px)) !important;
+    max-height: min(
+      90dvh,
+      calc(
+        100dvh - max(env(safe-area-inset-top), 12px) -
+          max(env(safe-area-inset-bottom), 12px) - 24px
+      )
+    );
+    border-radius: 18px;
+    padding: 3px 8px max(env(safe-area-inset-bottom), 10px);
+    gap: 0;
+    transform: translate3d(
+      -50%,
+      calc(-50% + var(--mobile-sheet-drag, 0px)),
+      0
+    );
+  }
+  .android-app .mobile-action-track {
+    min-height: 42px;
+    gap: 6px;
+    padding-bottom: 4px;
+  }
+  .android-app .mobile-action-sheet > button,
+  .android-app .mobile-action-sheet .playlist-menu-wrap > button {
+    min-height: 36px;
+    gap: 6px;
+    padding-inline: 8px;
+    border: 0;
+    border-radius: 6px;
+  }
+  .android-app .mobile-action-sheet .menu-separator {
+    margin: 1px 5px;
+  }
+  .android-app .metadata-sheet-layer {
+    align-items: center;
+    padding: max(env(safe-area-inset-top), 12px)
+      max(env(safe-area-inset-right), 12px)
+      max(env(safe-area-inset-bottom), 12px)
+      max(env(safe-area-inset-left), 12px);
+  }
+  .android-app .mobile-metadata-sheet {
+    width: min(620px, 100%);
+    max-height: min(
+      90dvh,
+      calc(
+        100dvh - max(env(safe-area-inset-top), 12px) -
+          max(env(safe-area-inset-bottom), 12px) - 24px
+      )
+    );
+    margin: auto;
+    border-radius: 18px;
+    padding-bottom: max(env(safe-area-inset-bottom), 12px);
+  }
+  .android-app .add-songs-overlay {
+    padding: max(env(safe-area-inset-top), 12px)
+      max(env(safe-area-inset-right), 12px)
+      max(env(safe-area-inset-bottom), 12px)
+      max(env(safe-area-inset-left), 12px);
+  }
+  .android-app .add-songs-dialog {
+    width: min(680px, 100%);
+    max-height: min(
+      90dvh,
+      calc(
+        100dvh - max(env(safe-area-inset-top), 12px) -
+          max(env(safe-area-inset-bottom), 12px) - 24px
+      )
+    );
+    padding: 12px 16px;
+    border-radius: 18px;
+  }
+  .android-app .add-songs-dialog .dialog-title h2 {
+    font-size: 19px;
+  }
+  .android-app .add-songs-description {
+    margin: 2px 0 8px;
+  }
+  .android-app .add-songs-search {
+    min-height: 40px;
+    margin-bottom: 6px;
+  }
+  .android-app .add-songs-row {
+    min-height: 48px;
+    padding-block: 4px;
+  }
+}
+
+.mobile-search-toolbar { display: flex; align-items: center; gap: 10px; margin: 14px 18px 20px; }
+.mobile-search-toolbar .mobile-search-input { flex: 1; min-width: 0; margin: 0; min-height: 52px; }
+.mobile-search-toolbar .mobile-search-input input { font-size: 14px; }
+.mobile-discover-browse { padding: 0 18px 22px; }
+.mobile-discover-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.mobile-discover-heading h2 { font-weight: 750; font-size: 22px; margin: 0; letter-spacing: -.6px; }
+.mobile-discover-heading > button { flex-shrink: 0; background: transparent; border: 0; padding: 10px 0 10px 10px; color: var(--brand-highlight); font-size: 12px; font-weight: 650; cursor: pointer; }
+.android-app .mobile-discover-browse .discover-category-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.android-app .mobile-discover-browse .home-discover-card { height: 72px; min-height: 72px; padding: 8px; min-width: 0; flex-basis: auto; }
+.android-app .mobile-discover-browse .home-discover-card strong { font-size: 12px; line-height: 1.2; max-width: 100%; }
+.android-app .mobile-discover-browse .home-discover-card-art { width: 45px; height: 50px; right: 2px; bottom: -11px; opacity: .8; }
+.android-app .mobile-discover-browse .home-discover-card-art svg { width: 23px; height: 23px; }
+.mobile-discover-browse { padding-bottom: 16px; }
+.mobile-discover-browse .mobile-discover-heading { margin-bottom: 10px; }
+.mobile-discover-browse .mobile-discover-heading h2 { font-size: 18px; }
+.mobile-discover-browse .discovery-shelf { margin: 19px 0 25px; }
+.mobile-discover-browse .discovery-shelf > h2 { font-size: 18px; }
+
+.shared-library-page { min-height: 100%; padding-bottom: 32px; }
+.shared-collection-heading .heading-foreground { align-items: flex-end; }
+.shared-collection-heading .play-actions { margin-left: auto; }
+.shared-collection-heading .primary-play { cursor: pointer; }
+.shared-collection-heading .primary-play:disabled { cursor: default; opacity: .48; }
+.shared-page-description { margin: 0 25px 14px; color: #aaa4ae; font-size: 12px; line-height: 1.6; }
+.shared-page-track-table { padding-bottom: 20px; }
+.shared-page-track-list { height: auto; position: static !important; }
+.shared-page-track-list .track-row { position: relative !important; inset: auto !important; height: auto !important; min-height: 58px; }
+.shared-page-track-list .track-number:disabled,.shared-page-track-list .track-name:disabled { cursor: default; }
+.shared-page-track-list .track-row:not(:has(.track-number:disabled)) { cursor: default; }
+.shared-page-download { opacity: 1; color: var(--brand-highlight); }
+.shared-page-download:disabled { cursor: wait; opacity: .6; }
+.shared-page-download-state { display: flex; min-width: 96px; align-items: center; justify-content: center; gap: 6px; color: #aaa4ae; font-size: 10px; white-space: nowrap; }
+.shared-page-spinner { animation: spin .9s linear infinite; }
+.shared-page-status { display: grid; min-height: 300px; align-content: center; justify-items: center; gap: 12px; padding: 32px; color: #c3bec7; text-align: center; }
+.shared-page-status h1 { margin: 0; color: #f3f0f5; font-size: 24px; }
+.shared-page-status p { max-width: 42ch; margin: 0; color: #aaa4ae; font-size: 13px; line-height: 1.6; }
+.shared-page-back { position: absolute; z-index: 2; top: 12px; left: 10px; }
+@media (max-width: 700px) {
+  .shared-collection-heading .heading-foreground { align-items: flex-end; gap: 14px; }
+  .shared-collection-heading .heading-cover { width: 96px; height: 96px; flex: 0 0 96px; }
+  .shared-collection-heading .heading-copy h1 { font-size: clamp(24px, 7vw, 38px); }
+  .shared-collection-heading .play-actions { gap: 7px; }
+  .shared-page-track-table { padding-inline: 14px; }
+}
+
+.profile-menu-sync{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0;padding:10px 12px;border-top:1px solid #ffffff12;border-bottom:1px solid #ffffff12;background:#202020}.profile-menu-sync-copy{display:grid;min-width:0;gap:4px}.profile-menu-sync-copy>span{color:#b7b7b7;font-size:11px}.profile-menu-sync-copy time{overflow:hidden;color:#f0f0f0;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.profile-menu-sync-button{display:inline-flex;min-height:34px;flex:none;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:1px solid #454545;border-radius:999px;background:#292929;color:#f4f4f4;font:inherit;font-size:11px;font-weight:650;cursor:pointer}.profile-menu-sync-button:hover:not(:disabled){background:#363636}.profile-menu-sync-button svg{color:var(--brand-highlight,#d8eee4)}.profile-menu-sync-button:disabled{opacity:.6;cursor:wait}.profile-menu-sync-spin{animation:profile-sync-spin .8s linear infinite}@keyframes profile-sync-spin{to{transform:rotate(360deg)}}
+.profile-menu-sync-issue{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 12px 6px;padding:9px 10px;border:1px solid rgba(235,112,112,.35);border-radius:5px;background:rgba(235,112,112,.1);color:#ffb4b4;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.profile-menu-sync-issue:hover{background:rgba(235,112,112,.18)}.profile-menu-sync-issue svg{flex:none}
+@media(max-width:360px){.profile-menu-sync{align-items:flex-start;flex-direction:column}.profile-menu-sync-button{align-self:flex-end}}
+.cloud-row-indicator{display:inline-block;margin-right:9px;color:#aaa4ae;vertical-align:-2px}
+.cloud-row-cover{width:36px;height:36px;flex:0 0 36px;border-radius:5px;object-fit:cover}
+.cloud-library-row .track-number:disabled,.cloud-library-row .track-name:disabled{color:inherit;opacity:1;cursor:default}
+.cloud-library-row .cloud-row-download{display:grid;opacity:1}
+/* Keep the download status aligned beside the song actions through every state. */
+.cloud-row-download-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #a9a3b1;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cloud-row-download-status.is-complete { color: #a7dbb4; }
+.cloud-row-download-action { min-height: 36px; cursor: pointer; }
+.cloud-row-download-action:focus-visible { color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .cloud-row-download-action:hover { color: var(--text); }
+}
+
+/* A single sweep gives feedback while the source or download is starting. */
+.cloud-library-row.cloud-row-resolving {
+  overflow: hidden;
+  border-radius: 5px;
+}
+.cloud-library-row.cloud-row-resolving::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 25%, rgb(255 255 255 / 13%) 50%, transparent 75%);
+  animation: cloud-row-shimmer 1.25s linear infinite;
+}
+@keyframes cloud-row-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-library-row.cloud-row-resolving::after {
+    animation: none;
+    background: rgb(255 255 255 / 5%);
+  }
+}
+
+/* Anchor the same profile menu just beneath the mobile avatar. */
+.profile-menu-mobile-popover {
+  width: min(250px, calc(var(--app-frame-width, 100vw) - 28px));
+  max-height: min(620px, calc(var(--app-frame-height, 100dvh) - 80px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  border-radius: 12px;
+  overscroll-behavior: contain;
+}
+.profile-menu-mobile-popover > button {
+  min-height: 48px;
+  font-size: 14px;
+}
+.profile-menu-mobile-popover .profile-menu-settings > button { min-height: 44px; }
+.profile-menu-mobile-popover .profile-menu-sync {
+  flex-direction: row;
+  align-items: center;
+}
+.profile-menu-mobile-popover .profile-menu-sync-button { min-height: 40px; }
+.cloud-library-row .track-actions{justify-content:flex-end;gap:8px}
+.cloud-library-row .cloud-row-download-status,
+.cloud-library-row .track-actions .cloud-row-download {
+  width: 66px;
+  min-width: 66px;
+  flex: 0 0 66px;
+}
+.cloud-library-row .cloud-row-menu{width:32px;height:34px;flex:0 0 32px;opacity:1}
+.android-app .track-row.cloud-library-row{grid-template-columns:27px minmax(0,1fr) 112px;gap:7px}
+.android-app .cloud-library-row .track-actions{gap:5px}
+.android-app .cloud-library-row .track-actions .cloud-row-menu{width:38px;height:40px;flex:0 0 38px}
+@media(max-width:420px){
+  .android-app .track-row.cloud-library-row{grid-template-columns:24px minmax(0,1fr) 104px;gap:5px}
+  .android-app .cloud-library-row .cloud-row-download-status,
+  .android-app .cloud-library-row .track-actions .cloud-row-download {width:60px;min-width:60px;flex-basis:60px}
 }

@@ -4,6 +4,7 @@ description = "Allows MichoPlay's Android media bridge and event listener."
 commands.allow = [
   "chooseMusicFolder",
   "shareText",
+  "shareReplayImage",
   "youtubeSearch",
   "youtubeDownloadsState",
   "youtubeDownloadEnqueue",

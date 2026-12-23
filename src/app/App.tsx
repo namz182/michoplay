@@ -1,5 +1,11 @@
+import { LibraryOutbox, acknowledgeEvents, reconcileLibrary, songIdentity, type LibraryMutation } from "../lib/account-sync";
+import { sourceId, pageSourceId, readCollectionUsage, compareCollectionUsage } from "./playbackSource";
+import { loadLaunchView } from "./launchView";
+import { samePlayerSnapshot } from "./playerSnapshot";
 import {
   Fragment,
+  lazy,
+  Suspense,
   startTransition,
   useCallback,
   useDeferredValue,
@@ -19,10 +25,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { addPluginListener, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrent as getCurrentDeepLinks, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   AudioLines,
   Columns2,
+  Compass,
+  Radio,
   ArrowRight,
   Disc3,
   Heart,
@@ -32,6 +41,7 @@ import {
   Plus,
   Search,
   Shuffle,
+  LoaderCircle,
   Mic2,
   SkipBack,
   SkipForward,
@@ -66,9 +76,13 @@ import {
   Globe2,
   Bug,
   ImageIcon,
+  Share2,
 } from "lucide-react";
 import { api } from "../lib/api";
-import { saveStoredData, stored } from "../lib/storage";
+import { isKnownArtist, shareLinks, sharedLinkFromUrl, type SharedLinkReference } from "../lib/share-links";
+import { backend, backendRequest, BackendError, apiToken, type BackendSettings, type BackendUser, type ListeningEvent, type CloudPlaylist } from "../lib/backend";
+import { authCallbackFromUrl, beginGoogleSignIn, clearBackendSession, deviceNameAndPlatform, exchangeGoogleCode, saveBackendUser, savedBackendUser, takePkceVerifier, finishPkceFlow } from "../lib/auth";
+import { saveStoredData, stored, flushStoredData } from "../lib/storage";
 import type {
   PlayerSnapshot,
   Track,
@@ -82,10 +96,11 @@ import {
   MobileSettingsPage,
   SettingsPage,
 } from "../screens/settings";
+import { ReplayScreen } from "../features/replay/ReplayScreen";
 import { HomeScreen } from "../screens/home";
 import { MobileDownloadsScreen } from "../screens/downloads";
 import { MobileLibraryScreen } from "../screens/library";
-import { TrackRows } from "../screens/library/TrackRows";
+import { TrackRows, type CloudSongRow } from "../screens/library/TrackRows";
 import { MobileSearchScreen } from "../screens/search";
 import { SearchResultButton as GlobalSearchResultButton } from "../screens/search/GlobalSearchResultButton";
 import { Empty } from "../components/EmptyState";
@@ -97,7 +112,8 @@ import { EyePauseTracker } from "./EyePauseTracker";
 import { ParticleVisualizer } from "./ParticleVisualizer";
 import { LyricsBadge } from "../components/LyricsBadge";
 import { LyricsView } from "../screens/lyrics/LyricsView";
-import { SpotifyImportScreen } from "../screens/spotify/SpotifyImportScreen";
+import type { DiscoveryTrack } from "../lib/discovery-contract";
+import { matchYoutubeSong, normalizeText, songQuery } from "../lib/catalogue-downloads";
 import { PlaylistSelection } from "../components/downloads/PlaylistSelection";
 import { DownloadCard } from "../components/downloads/DownloadCard";
 import { DownloadProgressList } from "../components/downloads/DownloadProgressList";
@@ -116,6 +132,8 @@ import {
 } from "./components/SleepTimerControl";
 import { VolumeControl } from "./components/VolumeControl";
 import { MobileNav } from "./components/MobileNav";
+import { ProfileMenu } from "./components/ProfileMenu";
+import { SharedLinkPreview, type SharedPreviewState, type SharedSongItem } from "./components/SharedLinkPreview";
 import { TransportControls } from "./components/TransportControls";
 import { useYoutubeSearch } from "./useYoutubeSearch";
 import type {
@@ -161,14 +179,49 @@ import {
   defaultVolume,
 } from "./utils";
 
-export default function App() {
+const DiscoverScreen = lazy(() => import("../screens/discover/DiscoverScreen").then((module) => ({ default: module.DiscoverScreen })));
+const SpotifyImportScreen = lazy(() => import("../screens/spotify/SpotifyImportScreen").then((module) => ({ default: module.SpotifyImportScreen })));
+
+function googleSignInErrorMessage(code: string | null): string {
+  switch (code) {
+    case "access_denied": return "Google sign-in was cancelled. You can try again whenever you’re ready.";
+    case "oauth_state_expired": return "This sign-in expired before MichoPlay could verify it. Start a fresh sign-in and complete it in the same browser session.";
+    case "google_not_configured": return "Google sign-in isn’t configured on the MichoPlay server yet. Please contact support.";
+    case "google_verification_failed": return "Google couldn’t verify the response. Try again; if it keeps happening, ask support to check the server’s Google OAuth settings.";
+    case "google_account_not_verified": return "This Google account doesn’t have a verified email address. Choose a verified account and try again.";
+    case "google_response_missing_code": return "Google didn’t return a sign-in code. Start sign-in again.";
+    case "email_conflict": return "An account with this email already exists. Contact support to link this Google account.";
+    default: return "Google sign-in couldn’t be completed. Check the browser and try again.";
+  }
+}
+
+function googleSignInExchangeError(error: unknown): string {
+  if (error instanceof BackendError) {
+    if (error.status === 0) return error.message;
+    if (error.status === 401 && /invalid|expired/i.test(error.message)) {
+      return "The sign-in code expired before MichoPlay could connect. Start sign-in again and finish it promptly.";
+    }
+    if (error.status === 409) return "An account with this email already exists. Contact support to link this Google account.";
+    if (error.status === 503) return "Google sign-in isn’t configured on the MichoPlay server yet. Please contact support.";
+    return error.message;
+  }
+  return error instanceof Error ? error.message : "MichoPlay couldn’t finish connecting your account. Try again.";
+}
+
+const libraryOutbox = new LibraryOutbox({ read: stored, write: saveStoredData, flush: flushStoredData });
+
+export default function App({ initialTracks, cachedTracksRequest }: {
+  initialTracks: Track[];
+  cachedTracksRequest: Promise<Track[]>;
+}) {
+  const [launchView] = useState(loadLaunchView);
   const [history, setHistory] = useState({
-    entries: [{ section: "Home" } as Page],
+    entries: [launchView.page],
     index: 0,
   });
   const page = history.entries[history.index];
   const [roots, setRoots] = useState<string[]>(storedLibraryRoots);
-  const [tracks, setTracks] = useState<Track[]>([]);
+  const [tracks, setTracks] = useState<Track[]>(initialTracks);
   const [hiddenTrackIds, setHiddenTrackIds] = useState<number[]>(() => {
     const saved = stored<unknown>("hidden-tracks", []);
     return Array.isArray(saved)
@@ -176,6 +229,28 @@ export default function App() {
       : [];
   });
   const [player, setPlayer] = useState<PlayerSnapshot>(initialPlayer);
+  const [savedStartupTrackId] = useState(() => stored<SavedPlaybackSession | null>("playback-session", null)?.currentTrackId ?? null);
+  const [playbackSource, setPlaybackSource] = useState<string | null>(() => {
+    const saved = stored<SavedPlaybackSession | null>("playback-session", null);
+    return typeof saved?.sourceId === "string" ? saved.sourceId : null;
+  });
+  const playbackSourceRef = useRef(playbackSource);
+  const playbackStartChain = useRef(Promise.resolve());
+  const [collectionUsage, setCollectionUsage] = useState(() =>
+    readCollectionUsage(stored<unknown>("collection-usage", {})),
+  );
+  const [collectionShuffle, setCollectionShuffle] = useState<Record<string, boolean>>(() => {
+    const saved = stored<unknown>("collection-shuffle", {});
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, true] => entry[1] === true));
+  });
+  useEffect(() => {
+    saveStoredData("collection-usage", JSON.stringify(collectionUsage));
+  }, [collectionUsage]);
+  useEffect(() => {
+    saveStoredData("collection-shuffle", JSON.stringify(collectionShuffle));
+  }, [collectionShuffle]);
+
   const lastAudibleVolume = useRef(
     Math.max(0.01, stored("volume", defaultVolume())),
   );
@@ -248,11 +323,52 @@ export default function App() {
   const [listeningHistory, setListeningHistory] = useState<ListeningRecord[]>(
     () => stored("listening-history", []),
   );
+  const [privateSessionActive, setPrivateSessionActive] = useState(false);
+  const [backendUser, setBackendUser] = useState<BackendUser | null>(savedBackendUser);
+  const [backendSettings, setBackendSettings] = useState<BackendSettings | null>(() => { const user = savedBackendUser(); return user ? stored(`backend-settings-${user.id}`, null) : null; });
+  const [backendLastSyncedAt, setBackendLastSyncedAt] = useState<string | null>(() => {
+    const user = savedBackendUser();
+    return user ? stored<string | null>(`backend-last-synced-${user.id}`, null) : null;
+  });
+  const [backendSyncBusy, setBackendSyncBusy] = useState(false);
+  const [backendSyncError, setBackendSyncError] = useState("");
+  const [syncIssuesOpen, setSyncIssuesOpen] = useState(false);
+  const [, setSyncQueueVersion] = useState(0);
+  const [cloudFavoriteIds, setCloudFavoriteIds] = useState<Record<string, string>>(() => stored("cloud-favorite-ids", {}));
+  const [cloudPlaylistSync, setCloudPlaylistSync] = useState<Record<string, { revision: number; entries: Record<string, string> }>>(() => stored("cloud-playlist-sync", {}));
+  const [cloudFavorites, setCloudFavorites] = useState<CloudSongRow[]>(() => stored("cloud-favorites", []));
+  const [cloudPlaylists, setCloudPlaylists] = useState<Awaited<ReturnType<typeof backend.playlists>>>(() => stored("cloud-playlists", []));
+  const cloudPlaylistSyncRef = useRef(cloudPlaylistSync);
+  const accountPullVersion = useRef(0);
+  const accountSessionRef = useRef<string | null>(backendUser?.id ?? null);
+  const syncStateRef = useRef({ tracks, playlists, favorites, listeningHistory, cloudFavoriteIds, cloudPlaylistSync, backendSettings });
+  syncStateRef.current = { tracks, playlists, favorites, listeningHistory, cloudFavoriteIds, cloudPlaylistSync, backendSettings };
+
+  const [backendAuthBusy, setBackendAuthBusy] = useState(false);
+  const [dashboardOpening, setDashboardOpening] = useState<"preparing" | "opening" | null>(null);
+  const dashboardRequest = useRef(false);
+  const [backendAuthError, setBackendAuthError] = useState("");
+  const [sharedPreview, setSharedPreview] = useState<SharedPreviewState | null>(null);
+  const [sharedDownloadBusy, setSharedDownloadBusy] = useState(false);
+  /** The cloud song whose download source is still being resolved, so its row can shimmer. */
+  const [pendingCloudDownload, setPendingCloudDownload] = useState<string | null>(null);
+  const sharedPreviewRequest = useRef(0);
   const [seekPreviewMs, setSeekPreviewMs] = useState<number | null>(null);
   const seekCommitTimer = useRef<number | null>(null);
   const seekCommitVersion = useRef(0);
-  const [search, setSearch] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState(launchView.search);
+  const [searchOpen, setSearchOpen] = useState(launchView.searchOpen);
+  const [discoveryInitialQuery, setDiscoveryInitialQuery] = useState("");
+  const [discoveryInitialTrack, setDiscoveryInitialTrack] = useState<DiscoveryTrack | null>(null);
+  const [discoveryInitialLocalTrack, setDiscoveryInitialLocalTrack] = useState<Track | null>(null);
+  const [discoverySeedOverride, setDiscoverySeedOverride] = useState("");
+  const [visitedCatalogue, setVisitedCatalogue] = useState({ discover: page.section === "Discover", spotify: page.section === "Spotify" });
+  useEffect(() => {
+    if (page.section === "Discover") setVisitedCatalogue((prior) => prior.discover ? prior : { ...prior, discover: true });
+    if (page.section === "Spotify") setVisitedCatalogue((prior) => prior.spotify ? prior : { ...prior, spotify: true });
+  }, [page.section]);
+  const [discoveryBrowseRequest, setDiscoveryBrowseRequest] = useState(0);
+  const [discoverySearchRequest, setDiscoverySearchRequest] = useState(0);
   const [foldersSearch, setFoldersSearch] = useState("");
   const [globalYoutubeSearchEnabled, setGlobalYoutubeSearchEnabled] = useState(
     () => stored("global-youtube-search-enabled", true),
@@ -272,22 +388,49 @@ export default function App() {
           .slice(0, 8)
       : [];
   });
-  const [inlineSearch, setInlineSearch] = useState("");
-  const [playlistSearchOpen, setPlaylistSearchOpen] = useState(false);
-  const [message, setMessage] = useState("");
-  const [scanning, setScanning] = useState(false);
+  const [inlineSearch, setInlineSearch] = useState(launchView.inlineSearch);
+  const [playlistSearchOpen, setPlaylistSearchOpen] = useState(launchView.playlistSearchOpen);
+  const [message, setMessageState] = useState("");
+  const messageTimeout = useRef<number | null>(null);
+  const oauthCodesHandled = useRef(new Set<string>());
+  const listeningFlushInFlight = useRef(false);
+  const backendSyncInFlight = useRef(false);
+  const historyPullSignature = useRef<string | null>(null);
+  const setMessage = useCallback((next: string) => {
+    if (messageTimeout.current !== null) {
+      window.clearTimeout(messageTimeout.current);
+      messageTimeout.current = null;
+    }
+    setMessageState(next);
+  }, []);
+  const showToast = useCallback((next: string) => {
+    const safeMessage = /SQLSTATE|PDOException|Illuminate\\|Symfony\\Component\\HttpKernel|Connection:\s*(mysql|pgsql|sqlite)|\bSQL:\s*(insert|select|update|delete)\b|#[0-9]+\s+\/.*\/vendor\//i.test(next)
+      ? "MichoPlay couldn’t complete that request. Please try again."
+      : next;
+    setMessage(safeMessage);
+    if (!safeMessage) return;
+    messageTimeout.current = window.setTimeout(() => {
+      messageTimeout.current = null;
+      setMessageState((current) => (current === safeMessage ? "" : current));
+    }, 4500);
+  }, [setMessage]);
+  const [manualScanning, setScanning] = useState(false);
+  const [startupScanning, setStartupScanning] = useState(() => isTauri());
+  const scanning = manualScanning || startupScanning;
   const [scanNotificationDismissed, setScanNotificationDismissed] =
     useState(false);
-  const [scanProgress, setScanProgress] = useState<{
-    phase: string;
-    processed: number;
-    total: number;
-  } | null>(null);
-  const [startupLoading, setStartupLoading] = useState(() => isTauri());
+  const [scanPhase, setScanPhase] = useState<string | null>(null);
+  const [startupLoading, setStartupLoading] = useState(() => isTauri() && initialTracks.length === 0);
   const [startupPhase, setStartupPhase] = useState("Preparing your library…");
   useEffect(() => {
     if (scanning) setScanNotificationDismissed(false);
   }, [scanning]);
+  useEffect(() => {
+    return () => {
+      if (messageTimeout.current !== null)
+        window.clearTimeout(messageTimeout.current);
+    };
+  }, []);
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
@@ -297,8 +440,8 @@ export default function App() {
       ({ payload }) => {
         if (!active) return;
         if (["Complete", "Cancelled", "Failed"].includes(payload.phase))
-          setScanProgress(null);
-        else setScanProgress(payload);
+          setScanPhase(null);
+        else setScanPhase(payload.phase);
       },
     ).then((dispose) => {
       unlisten = dispose;
@@ -333,8 +476,14 @@ export default function App() {
   const playlistSubmenuRef = useRef<HTMLDivElement>(null);
   const [playlistSubmenu, setPlaylistSubmenu] = useState(false);
   const [playlistSearch, setPlaylistSearch] = useState("");
+  /** Mobile replaces the nested submenu with its own sheet. */
+  const [playlistPicker, setPlaylistPicker] = useState<Track | null>(null);
+  const [playlistUsage, setPlaylistUsage] = useState<Record<string, number>>(
+    () => stored("playlist-usage", {}),
+  );
   const [appMenu, setAppMenu] = useState(false);
   const [playlistActionsOpen, setPlaylistActionsOpen] = useState(false);
+  const [playlistDownloadBusy, setPlaylistDownloadBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{
     target?: Track;
     playlist?: Playlist;
@@ -366,7 +515,7 @@ export default function App() {
   );
   const [compact, setCompact] = useState(() => stored("compact", false));
   const [sortBy, setSortBy] = useState<TrackSort>(() => {
-    const saved = stored<string>("collection-sort", "recentlyAdded");
+    const saved = stored<string>("collection-sort", launchView.sortBy);
     if (saved === "title") return "titleAsc";
     if (saved === "duration") return "durationAsc";
     return trackSortOptions.some((option) => option.key === saved)
@@ -376,12 +525,12 @@ export default function App() {
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [mobileTab, restoreMobileTab] = useState<
     "home" | "search" | "library" | "youtube" | "downloads"
-  >("home");
+  >(launchView.mobileTab);
   const [mobileLibraryActionsOpen, setMobileLibraryActionsOpen] =
     useState(false);
   const [sidebarLibrarySearch, setSidebarLibrarySearch] = useState("");
-  const [sidebarLibrarySort, setSidebarLibrarySort] = useState<"recent" | "az">(
-    "recent",
+  const [sidebarLibrarySort, setSidebarLibrarySort] = useState<"frequent" | "az">(
+    "frequent",
   );
   const [mobilePlayerOpen, setMobilePlayerOpen] = useState(false);
   const [mobileQueueOpen, setMobileQueueOpen] = useState(false);
@@ -392,6 +541,7 @@ export default function App() {
     to: number;
     offset: number;
     active: boolean;
+    rowHeight: number;
   } | null>(null);
   const mobileQueueReorderRef = useRef<{
     from: number;
@@ -400,9 +550,27 @@ export default function App() {
     active: boolean;
     pointerId: number;
     startY: number;
-    timer: number | null;
+    startScrollTop: number;
+    rowHeight: number;
+    /** Row layout captured when the drag began, in list content coordinates. */
+    slots: { index: number; top: number; height: number }[];
   } | null>(null);
   const mobileQueueListRef = useRef<HTMLDivElement>(null);
+  const [mobileQueueSwipe, setMobileQueueSwipe] = useState<{
+    index: number;
+    offset: number;
+    width: number;
+    releasing: boolean;
+  } | null>(null);
+  const mobileQueueSwipeRef = useRef<{
+    index: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    width: number;
+    /** Undecided until the gesture commits to one direction. */
+    axis: "undecided" | "horizontal" | "vertical";
+  } | null>(null);
   const [mobileSleepTimerOpen, setMobileSleepTimerOpen] = useState(false);
   const [addSongsPlaylistId, setAddSongsPlaylistId] = useState<string | null>(
     null,
@@ -450,10 +618,15 @@ export default function App() {
   const downloadNavRef = useRef<HTMLButtonElement>(null);
   const downloadFeedbackVersion = useRef(0);
   const lastStartedTrack = useRef<number | null>(null);
+
   const playbackRestoreStarted = useRef(false);
   const playbackRestoreComplete = useRef(false);
   const lastPlaybackSaveAt = useRef(0);
   const latestPlayerSnapshot = useRef<PlayerSnapshot>(initialPlayer);
+  const tracksRef = useRef<Track[]>(initialTracks);
+  const hiddenTrackIdsRef = useRef<number[]>([]);
+  tracksRef.current = tracks;
+  hiddenTrackIdsRef.current = hiddenTrackIds;
   const youtubeSearchCache = useRef(
     new Map<
       string,
@@ -474,8 +647,11 @@ export default function App() {
     scrollTop: number;
     scrollLeft: number;
   };
-  const navigationViews = useRef(new Map<number, NavigationView>());
+  const navigationViews = useRef(new Map<number, NavigationView>([[0, launchView]]));
+  const scrollRestoration = useRef({ index: -1, interrupted: false });
   useLayoutEffect(() => {
+    if (scrollRestoration.current.index === history.index && scrollRestoration.current.interrupted) return;
+    scrollRestoration.current = { index: history.index, interrupted: false };
     const content = contentScrollRef.current;
     if (!content) return;
     const view = navigationViews.current.get(history.index);
@@ -490,18 +666,51 @@ export default function App() {
     const stage = content.querySelector(".content-page-stage");
     if (stage) observer.observe(stage);
     const stop = () => observer.disconnect();
-    const timer = window.setTimeout(stop, 1500);
-    content.addEventListener("pointerdown", stop, { passive: true, once: true });
-    content.addEventListener("wheel", stop, { passive: true, once: true });
-    content.addEventListener("touchstart", stop, { passive: true, once: true });
+    const interrupt = () => {
+      scrollRestoration.current.interrupted = true;
+      stop();
+    };
+    const timer = window.setTimeout(stop, startupLoading ? 20_000 : 1500);
+    content.addEventListener("pointerdown", interrupt, { passive: true, once: true });
+    content.addEventListener("wheel", interrupt, { passive: true, once: true });
+    content.addEventListener("touchstart", interrupt, { passive: true, once: true });
     return () => {
       stop();
       window.clearTimeout(timer);
-      content.removeEventListener("pointerdown", stop);
-      content.removeEventListener("wheel", stop);
-      content.removeEventListener("touchstart", stop);
+      content.removeEventListener("pointerdown", interrupt);
+      content.removeEventListener("wheel", interrupt);
+      content.removeEventListener("touchstart", interrupt);
     };
-  }, [history.index]);
+  }, [history.index, startupLoading]);
+  useEffect(() => {
+    const content = contentScrollRef.current;
+    let timer: number | undefined;
+    const persist = () => {
+      window.clearTimeout(timer);
+      saveStoredData("launch-view", JSON.stringify({
+        page, mobileTab, search, inlineSearch, searchOpen, playlistSearchOpen, sortBy,
+        scrollTop: startupLoading && !scrollRestoration.current.interrupted
+          ? navigationViews.current.get(history.index)?.scrollTop ?? 0 : content?.scrollTop ?? 0,
+        scrollLeft: startupLoading && !scrollRestoration.current.interrupted
+          ? navigationViews.current.get(history.index)?.scrollLeft ?? 0 : content?.scrollLeft ?? 0,
+      }));
+    };
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(persist, 300);
+    };
+    const onVisibility = () => { if (document.visibilityState === "hidden") persist(); };
+    onScroll();
+    content?.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", persist);
+    return () => {
+      window.clearTimeout(timer);
+      content?.removeEventListener("scroll", onScroll);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", persist);
+    };
+  }, [page, mobileTab, search, inlineSearch, searchOpen, playlistSearchOpen, sortBy, startupLoading, history.index]);
   useEffect(() => {
     setLyricsOpen(false);
     setMobileLyricsExpanded(false);
@@ -624,9 +833,10 @@ export default function App() {
     onLoadMoreError: () =>
       setMessage("Couldn't load more YouTube results. Try again."),
   });
+  const globalSearchActive = isAndroid ? mobileTab === "search" : searchOpen;
   const globalYoutubeSearch = useYoutubeSearch({
     query: search,
-    enabled: isTauri() && globalYoutubeSearchEnabled,
+    enabled: globalSearchActive && isTauri() && globalYoutubeSearchEnabled,
     online: browserOnline,
     cache: youtubeSearchCache,
     initialLimit: youtubeGlobalInitialResultLimit,
@@ -670,6 +880,7 @@ export default function App() {
     setPlaylistActionsOpen(false);
   }
   function navigate(next: Page, nextTab: typeof mobileTab = "home") {
+    if (sharedPreview) closeSharedPreview();
     if (JSON.stringify(page) === JSON.stringify(next) && mobileTab === nextTab) return;
     saveNavigationView();
     for (const index of navigationViews.current.keys()) {
@@ -761,6 +972,30 @@ export default function App() {
     queueLayoutRef.current = next;
     queueMotionPending.current = false;
   }, [player.queue]);
+  /**
+   * Shuffle has two readers — the transport controls and each collection's own
+   * toggle — so every flip writes the native result back to the collection that
+   * owns the queue. Otherwise the remembered preference reapplies itself the
+   * next time that collection starts and shuffle appears to turn itself on.
+   */
+  const toggleShuffle = useCallback(async () => {
+    try {
+      await api.shuffle();
+      const state = await api.state();
+      latestPlayerSnapshot.current = state;
+      setPlayer(state);
+      const source = playbackSourceRef.current;
+      if (source && state.currentTrackId !== null)
+        setCollectionShuffle((prior) =>
+          prior[source] === state.shuffle
+            ? prior
+            : { ...prior, [source]: state.shuffle },
+        );
+      setMessage("");
+    } catch (error) {
+      setMessage(String(error));
+    }
+  }, []);
   function openMetadataEditor(track: Track) {
     setMenu(null);
     setMetadataTrack(track);
@@ -789,11 +1024,11 @@ export default function App() {
         ),
       );
       setMetadataTrack(null);
-      setMessage(
-        updated.savedToFile
-          ? "Metadata saved to the song file."
-          : `Metadata saved in MichoPlay. The song file was not changed: ${updated.writeError || "Android denied write access."}`,
-      );
+      if (updated.savedToFile) showToast("Metadata saved to the song file.");
+      else
+        setMessage(
+          `Metadata saved in MichoPlay. The song file was not changed: ${updated.writeError || "Android denied write access."}`,
+        );
     } catch (error) {
       setMetadataError(String(error));
     } finally {
@@ -859,7 +1094,8 @@ export default function App() {
       setScanning(true);
       setMessage("");
       try {
-        const scanned = await api.refresh(folders);
+        // Asking for a refresh means "check the disk", never "trust the cache".
+        const scanned = await api.refresh(folders, true);
         setTracks(scanned);
         setPlayer(await api.state());
         if (youtubeDirectory && folders.includes(youtubeDirectory))
@@ -887,6 +1123,13 @@ export default function App() {
       setTracks(scanned);
       setPlayer(await api.state());
       setYoutubeFolderScanned(true);
+      if (backendUser && backendSettings?.cloud_sync_enabled) {
+        try {
+          await syncBackendLibrary(backendUser, backendSettings, scanned);
+        } catch {
+          showToast("The download is on your device, but cloud playlists could not refresh. Sync your library to update them.");
+        }
+      }
       const newIds = scanned
         .filter(
           (track) =>
@@ -894,7 +1137,7 @@ export default function App() {
         )
         .map((track) => track.id);
       if (newIds.length)
-        setMessage(
+        showToast(
           `Saved ${newIds.length} ${newIds.length === 1 ? "song" : "songs"} to Music/MichoPlay`,
         );
       return scanned;
@@ -904,7 +1147,7 @@ export default function App() {
     } finally {
       setScanning(false);
     }
-  }, [youtubeDirectory, roots, tracks]);
+  }, [youtubeDirectory, roots, tracks, backendUser, backendSettings]);
   const syncYoutubeLibrary = useCallback(() => {
     if (!youtubeLibrarySyncInFlight.current) {
       youtubeLibrarySyncInFlight.current = performYoutubeLibrarySync().finally(
@@ -1055,69 +1298,50 @@ export default function App() {
     }
     let active = true;
     setStartupPhase("Loading saved songs…");
-    void api
-      .cachedTracks()
-      .then((cached) => {
-        if (!active) return;
-        if (cached.length) setTracks(cached);
-        setStartupLoading(false);
-      })
-      .catch(() => {
-        if (active) setStartupLoading(false);
-      });
-    void api
-      .youtubeMusicDirectory()
-      .then(async (directory) => {
-        if (!active) return;
-        const savedRoots = await api.librarySavedRoots().catch(() => []);
-        const discoveredRoots = isAndroid
-          ? await api.discoverMusicFolders().catch((error) => {
-              if (active) setMessage(String(error));
-              return [];
-            })
-          : [];
-        if (!active) return;
-        setYoutubeDirectory(directory);
-        setYoutubeFolderScanned(false);
-        const nextRoots = [
-          ...new Set([
-            ...(savedRoots.length ? savedRoots : roots),
-            ...discoveredRoots,
-            directory,
-          ]),
-        ];
-        setRoots(nextRoots);
-        setPlaylists((prior) =>
-          prior.some(
-            (item) => item.name.trim().toLocaleLowerCase() === "youtube",
-          )
-            ? prior
-            : [
-                { id: "michoplay-youtube", name: "YouTube", trackIds: [] },
-                ...prior,
-              ],
-        );
-        try {
-          setStartupPhase("Scanning music and artwork…");
-          setScanning(true);
-          const scanned = await api.refresh(nextRoots);
-          if (!active) return;
-          setTracks(scanned);
-          setPlayer(await api.state());
-          setYoutubeFolderScanned(true);
-        } catch (error) {
+    // Native cache hydration installs metadata before the scan or playback restore runs.
+    void cachedTracksRequest.then(async (cached) => {
+      if (!active) return;
+      setTracks(cached);
+      setStartupLoading(false);
+      const [directory, savedRoots, discoveredRoots] = await Promise.all([
+        api.youtubeMusicDirectory().catch((error) => {
           if (active) setMessage(String(error));
-        } finally {
-          if (active) setScanning(false);
-          if (active) setStartupLoading(false);
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setMessage(String(error));
-          setStartupLoading(false);
-        }
-      });
+          return "";
+        }),
+        api.librarySavedRoots().catch(() => []),
+        isAndroid ? api.discoverMusicFolders().catch((error) => {
+          if (active) setMessage(String(error));
+          return [];
+        }) : Promise.resolve([]),
+      ]);
+      if (!active) return;
+      setYoutubeDirectory(directory);
+      setYoutubeFolderScanned(false);
+      const nextRoots = [...new Set([
+        ...(savedRoots.length ? savedRoots : roots),
+        ...discoveredRoots,
+        ...(directory ? [directory] : []),
+      ])];
+      setRoots(nextRoots);
+      setPlaylists((prior) =>
+        prior.some((item) => item.name.trim().toLocaleLowerCase() === "youtube")
+          ? prior
+          : [{ id: "michoplay-youtube", name: "YouTube", trackIds: [] }, ...prior],
+      );
+      if (!nextRoots.length) return;
+      const scanned = await api.refresh(nextRoots);
+      if (!active) return;
+      setTracks(scanned);
+      window.dispatchEvent(new Event("michoplay-library-refreshed"));
+      setYoutubeFolderScanned(Boolean(directory));
+    }).catch((error) => {
+      if (active) setMessage(String(error));
+    }).finally(() => {
+      if (active) {
+        setStartupLoading(false);
+        setStartupScanning(false);
+      }
+    });
     return () => {
       active = false;
     };
@@ -1317,6 +1541,8 @@ export default function App() {
       try {
         const scanned = await api.openAudioFiles(paths);
         if (!active) return;
+        playbackSourceRef.current = null;
+        setPlaybackSource(null);
         setTracks(scanned);
         setPlayer(await api.state());
         const folders = paths.map((path) => path.replace(/[\\/][^\\/]+$/, ""));
@@ -1377,7 +1603,7 @@ export default function App() {
         if (tracks.length) void run(api.next);
       } else if (modified && !event.altKey && event.shiftKey && key === "s") {
         event.preventDefault();
-        if (tracks.length) void run(api.shuffle);
+        if (tracks.length) void toggleShuffle();
       } else if (modified && !event.altKey && !event.shiftKey && key === "r") {
         event.preventDefault();
         if (tracks.length) void run(api.repeat);
@@ -1443,6 +1669,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
+    let polling = false;
     const savePlaybackSession = (state: PlayerSnapshot) => {
       const queue =
         state.currentTrackId === null
@@ -1451,6 +1678,7 @@ export default function App() {
       saveStoredData(
         "playback-session",
         JSON.stringify({
+          sourceId: playbackSourceRef.current,
           currentTrackId: state.currentTrackId,
           queue,
           positionMs: state.positionMs,
@@ -1459,27 +1687,32 @@ export default function App() {
       );
     };
     const flushPlaybackSession = () => {
-      if (!playbackRestoreComplete.current || tracks.length === 0) return;
+      if (!playbackRestoreComplete.current || tracksRef.current.length === 0) return;
       savePlaybackSession(latestPlayerSnapshot.current);
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") flushPlaybackSession();
+      else void tick();
     };
     window.addEventListener("pagehide", flushPlaybackSession);
     document.addEventListener("visibilitychange", onVisibilityChange);
     const tick = async () => {
+      if (!active || polling || document.hidden) return;
+      polling = true;
       try {
         let state = await api.state();
         if (!active) return;
-        if (!playbackRestoreStarted.current && tracks.length > 0) {
+        if (!playbackRestoreStarted.current && tracksRef.current.length > 0) {
           playbackRestoreStarted.current = true;
           const saved = stored<SavedPlaybackSession | null>(
             "playback-session",
             null,
           );
+          const currentTracks = tracksRef.current;
+          const hiddenSet = new Set(hiddenTrackIdsRef.current);
           const available = new Set(
-            tracks
-              .filter((track) => !hiddenTrackIds.includes(track.id))
+            currentTracks
+              .filter((track) => !hiddenSet.has(track.id))
               .map((track) => track.id),
           );
           const queue = [
@@ -1494,9 +1727,7 @@ export default function App() {
             if (startId === null) {
               for (const id of [...queue].reverse()) await api.queueAdd(id);
             } else {
-              await api.playCollection(queue, startId);
-              await api.setPlaying(false);
-              if (saved.positionMs > 0) await api.seek(saved.positionMs);
+              await api.playCollection(queue, startId, Math.max(0, saved.positionMs || 0));
             }
             state = await api.state();
           }
@@ -1504,7 +1735,7 @@ export default function App() {
         }
         if (!active) return;
         latestPlayerSnapshot.current = state;
-        setPlayer(state);
+        setPlayer(previous => samePlayerSnapshot(previous, state) ? previous : state);
         const now = Date.now();
         if (
           playbackRestoreComplete.current &&
@@ -1517,6 +1748,8 @@ export default function App() {
         if (!playbackRestoreComplete.current)
           playbackRestoreStarted.current = false;
         /* The player can become available after the library loads. */
+      } finally {
+        polling = false;
       }
     };
     tick();
@@ -1527,7 +1760,7 @@ export default function App() {
       window.removeEventListener("pagehide", flushPlaybackSession);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [tracks, hiddenTrackIds]);
+  }, []);
   useEffect(() => {
     const lyricsVisible = lyricsOpen || fullModeLyrics || fullModeVisualizer || mobilePlayerLyricsOpen || mobileLyricsExpanded;
     if (!isTauri() || !lyricsVisible || !player.isPlaying) {
@@ -1625,8 +1858,106 @@ export default function App() {
     saveStoredData("playlists", JSON.stringify(playlists));
   }, [playlists]);
   useEffect(() => {
-    saveStoredData("listening-history", JSON.stringify(listeningHistory));
+    const snapshot = listeningHistory;
+    const write = () => saveStoredData("listening-history", JSON.stringify(snapshot));
+    const timer = window.setTimeout(write, 10_000);
+    const flush = () => { window.clearTimeout(timer); write(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", flush);
+      write();
+    };
   }, [listeningHistory]);
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    const handleUrl = (url: string) => {
+      const callback = authCallbackFromUrl(url);
+      if (callback) void completeBackendSignIn(callback.code, callback.flowId);
+      else {
+        const share = sharedLinkFromUrl(url);
+        if (share) {
+          openSharedLink(share);
+          return;
+        }
+        try {
+          const parsed = new URL(url);
+          const error = parsed.searchParams.get("error");
+          if (parsed.protocol === "michoplay:" && error) {
+            const message = googleSignInErrorMessage(error);
+            setBackendAuthError(message);
+            setBackendAuthBusy(false);
+            showToast(message);
+          }
+        } catch { /* Ignore unrelated deep links. */ }
+      }
+    };
+    if (isTauri()) {
+      void onOpenUrl((urls) => urls.forEach(handleUrl)).then((stop) => {
+        if (active) unlisten = stop;
+        else stop();
+      }).catch(() => {});
+      void getCurrentDeepLinks().then((urls) => urls?.forEach(handleUrl)).catch(() => {});
+    }
+    const expireSession = () => {
+      if (!apiToken()) return;
+      activateAccountLibrary(null);
+      void clearBackendSession().catch(() => undefined);
+      setBackendUser(null); setBackendSettings(null); setBackendLastSyncedAt(null);
+      showToast("Your MichoPlay session expired. Sign in again to sync your saved changes.");
+    };
+    window.addEventListener("michoplay-session-expired", expireSession);
+    const initialSessionToken = apiToken();
+    if (initialSessionToken) {
+      setBackendAuthBusy(true);
+      void backend.user().then(async (user) => {
+        if (!active || apiToken() !== initialSessionToken) return;
+        activateAccountLibrary(user);
+        const legacyEvents = stored<ListeningEvent[]>("pending-listening-events", []);
+        if (legacyEvents.length) {
+          const key = `account-${user.id}-listening-outbox`;
+          saveStoredData(key, JSON.stringify([...stored<ListeningEvent[]>(key, []), ...legacyEvents]));
+          saveStoredData("pending-listening-events", "[]");
+        }
+        setBackendUser(user);
+        setBackendLastSyncedAt(stored(`backend-last-synced-${user.id}`, null));
+        saveBackendUser(user);
+        const [settings] = await Promise.all([
+          backend.settings(),
+          backend.registerDevice(deviceNameAndPlatform()),
+        ]);
+        if (!active || apiToken() !== initialSessionToken) return;
+        setBackendSettings(settings);
+        syncStateRef.current.backendSettings = settings;
+        saveStoredData("backend-settings", JSON.stringify(settings));
+        saveStoredData(`backend-settings-${user.id}`, JSON.stringify(settings));
+        const aligned = await alignBackendTimezone(user, settings);
+        await syncBackendLibrary(user, aligned);
+        void flushListeningEvents();
+      }).catch((error) => {
+        if (!active || apiToken() !== initialSessionToken) return;
+        if (error instanceof BackendError && error.status === 401) {
+          void clearBackendSession().catch(() => undefined);
+          activateAccountLibrary(null);
+          setBackendUser(null);
+          setBackendSettings(null);
+          setCloudFavoriteIds({});
+          saveStoredData("cloud-favorite-ids", "{}");
+          cloudPlaylistSyncRef.current = {};
+          setCloudPlaylistSync({});
+          saveStoredData("cloud-playlist-sync", "{}");
+          saveStoredData("backend-settings", "null");
+          showToast("Your MichoPlay session expired. Sign in again.");
+        }
+      }).finally(() => {
+        if (active) setBackendAuthBusy(false);
+      });
+    }
+    return () => { active = false; unlisten?.(); window.removeEventListener("michoplay-session-expired", expireSession); };
+  }, []);
   useEffect(() => {
     saveStoredData("recent-searches", JSON.stringify(recentSearches));
   }, [recentSearches]);
@@ -1655,7 +1986,7 @@ export default function App() {
       lastStartedTrack.current = null;
       return;
     }
-    if (lastStartedTrack.current === trackId) return;
+    if (!player.isPlaying || lastStartedTrack.current === trackId) return;
     lastStartedTrack.current = trackId;
     setListeningHistory((prior) => {
       const now = Date.now();
@@ -1673,7 +2004,7 @@ export default function App() {
         500,
       );
     });
-  }, [player.currentTrackId, tracks]);
+  }, [player.currentTrackId, player.isPlaying, tracks]);
   useEffect(() => {
     if (player.currentTrackId === null || player.positionMs < 1000) return;
     setListeningHistory((prior) => {
@@ -1717,6 +2048,11 @@ export default function App() {
       JSON.stringify(keepScreenAwake),
     );
   }, [keepScreenAwake]);
+  const screenShouldStayAwake =
+    (fullMode && (keepScreenAwake || fullModeLyrics)) ||
+    (!isAndroid && lyricsOpen) ||
+    (isAndroid &&
+      ((mobilePlayerOpen && mobilePlayerLyricsOpen) || mobileLyricsExpanded));
   useEffect(() => {
     let active = true;
     type WakeLockSentinelLike = {
@@ -1728,8 +2064,7 @@ export default function App() {
     };
     const requestWakeLock = async () => {
       if (
-        !fullMode ||
-        !keepScreenAwake ||
+        !screenShouldStayAwake ||
         document.visibilityState !== "visible" ||
         wakeLockRef.current
       )
@@ -1751,11 +2086,23 @@ export default function App() {
       }
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") void requestWakeLock();
+      const visible = document.visibilityState === "visible";
+      if (isAndroid)
+        void api.screenAwake(screenShouldStayAwake && visible).catch(() => {});
+      if (visible) void requestWakeLock();
+      else {
+        const lock = wakeLockRef.current;
+        wakeLockRef.current = null;
+        if (lock) void lock.release();
+      }
     };
     const onFullscreenChange = () => {
       if (!document.fullscreenElement && fullMode) setFullMode(false);
     };
+    if (isAndroid)
+      void api.screenAwake(
+        screenShouldStayAwake && document.visibilityState === "visible",
+      ).catch(() => {});
     void requestWakeLock();
     document.addEventListener("visibilitychange", onVisibilityChange);
     document.addEventListener("fullscreenchange", onFullscreenChange);
@@ -1766,8 +2113,9 @@ export default function App() {
       const lock = wakeLockRef.current;
       wakeLockRef.current = null;
       if (lock) void lock.release();
+      if (isAndroid) void api.screenAwake(false).catch(() => {});
     };
-  }, [fullMode, keepScreenAwake]);
+  }, [fullMode, isAndroid, screenShouldStayAwake]);
   useEffect(() => {
     saveStoredData("compact", JSON.stringify(compact));
   }, [compact]);
@@ -1794,6 +2142,7 @@ export default function App() {
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMobileQueueOpen(false);
+        setPlaylistPicker(null);
         setMenu(null);
         setAppMenu(false);
         setPlaylistActionsOpen(false);
@@ -1809,9 +2158,18 @@ export default function App() {
     };
   }, [confirmationBusy]);
 
+  const discoverBackRef = useRef<(() => boolean) | null>(null);
+  const discoverForwardRef = useRef<(() => boolean) | null>(null);
+  const [discoverNavigation, setDiscoverNavigation] = useState({ canGoBack: false, canGoForward: false });
   const backActionRef = useRef<() => void>(() => {});
   backActionRef.current = () => {
+      const replay = document.querySelector<HTMLDialogElement>("dialog.replay-dialog[open]");
+      if (replay) {
+        replay.dispatchEvent(new Event("cancel", { cancelable: true }));
+        return;
+      }
       if (confirmationBusy) return;
+      if (playlistPicker) { setPlaylistPicker(null); return; }
       if (mobileAboutOpen) { setMobileAboutOpen(false); return; }
       if (mobileLibraryActionsOpen) { setMobileLibraryActionsOpen(false); return; }
       if (metadataTrack) { if (!metadataSaving) setMetadataTrack(null); return; }
@@ -1846,6 +2204,7 @@ export default function App() {
         setPlaylistActionsOpen(false);
         return;
       }
+      if (page.section === "Discover" && discoverBackRef.current?.()) return;
       if (history.index > 0) {
         travel(-1);
         return;
@@ -1951,118 +2310,181 @@ export default function App() {
       260,
     );
   }
+  /**
+   * A dedicated grip reorders on contact — no long press. Row geometry is snapshotted
+   * once at drag start, so the live CSS shifts applied to the other rows can never feed
+   * back into the hit test and make the target oscillate.
+   */
   function beginMobileQueueReorder(
     event: ReactPointerEvent<HTMLButtonElement>,
     index: number,
   ) {
+    const list = mobileQueueListRef.current;
+    if (!list) return;
     event.stopPropagation();
-    const handle = event.currentTarget;
-    const reorder = {
+    event.preventDefault();
+    const slots = Array.from(
+      list.querySelectorAll<HTMLElement>("[data-queue-index]"),
+    ).map((row) => ({
+      index: Number(row.dataset.queueIndex),
+      top: row.offsetTop,
+      height: row.offsetHeight,
+    }));
+    if (!slots.length) return;
+    const rowHeight =
+      slots.find((slot) => slot.index === index)?.height ?? slots[0].height;
+    mobileQueueReorderRef.current = {
       from: index,
       to: index,
       offset: 0,
-      active: false,
+      active: true,
       pointerId: event.pointerId,
       startY: event.clientY,
-      timer: null as number | null,
+      startScrollTop: list.scrollTop,
+      rowHeight,
+      slots,
     };
-    mobileQueueReorderRef.current = reorder;
-    reorder.timer = window.setTimeout(() => {
-      const current = mobileQueueReorderRef.current;
-      if (!current || current.pointerId !== event.pointerId) return;
-      current.active = true;
-      handle.setPointerCapture(event.pointerId);
-      setMobileQueueReorder({
-        from: current.from,
-        to: current.to,
-        offset: current.offset,
-        active: true,
-      });
-      navigator.vibrate?.(12);
-    }, 380);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setMobileQueueReorder({
+      from: index,
+      to: index,
+      offset: 0,
+      active: true,
+      rowHeight,
+    });
+    navigator.vibrate?.(8);
   }
   function moveMobileQueueReorder(event: ReactPointerEvent<HTMLButtonElement>) {
     const reorder = mobileQueueReorderRef.current;
     const list = mobileQueueListRef.current;
-    if (!reorder || reorder.pointerId !== event.pointerId) return;
-    if (!reorder.active) {
-      if (Math.abs(event.clientY - reorder.startY) > 9) {
-        if (reorder.timer !== null) window.clearTimeout(reorder.timer);
-        mobileQueueReorderRef.current = null;
-      }
-      return;
-    }
-    if (!list) return;
+    if (!reorder || !list || reorder.pointerId !== event.pointerId) return;
     const bounds = list.getBoundingClientRect();
-    if (event.clientY < bounds.top + 34) list.scrollTop -= 12;
-    else if (event.clientY > bounds.bottom - 34) list.scrollTop += 12;
-    const rows = Array.from(
-      list.querySelectorAll<HTMLElement>("[data-queue-index]"),
+    if (event.clientY < bounds.top + 40) list.scrollTop -= 10;
+    else if (event.clientY > bounds.bottom - 40) list.scrollTop += 10;
+    // Content coordinates keep the target stable while the list auto-scrolls.
+    const pointerContentY = event.clientY - bounds.top + list.scrollTop;
+    const landing =
+      reorder.slots.find(
+        (slot) => pointerContentY < slot.top + slot.height,
+      ) ?? reorder.slots[reorder.slots.length - 1];
+    reorder.to = Math.max(
+      0,
+      Math.min(reorder.slots.length - 1, landing.index),
     );
-    const targetRow = rows
-      .filter((row) => Number(row.dataset.queueIndex) !== reorder.from)
-      .sort((first, second) => {
-        const firstRect = first.getBoundingClientRect();
-        const secondRect = second.getBoundingClientRect();
-        const firstShift =
-          Number.parseFloat(
-            getComputedStyle(first).getPropertyValue("--queue-shift-y"),
-          ) || 0;
-        const secondShift =
-          Number.parseFloat(
-            getComputedStyle(second).getPropertyValue("--queue-shift-y"),
-          ) || 0;
-        return (
-          Math.abs(
-            event.clientY - (firstRect.top + firstRect.height / 2 - firstShift),
-          ) -
-          Math.abs(
-            event.clientY -
-              (secondRect.top + secondRect.height / 2 - secondShift),
-          )
-        );
-      })[0];
-    let to = reorder.to;
-    if (targetRow) to = Number(targetRow.dataset.queueIndex);
-    else if (rows.length) {
-      const first = rows[0].getBoundingClientRect();
-      const last = rows[rows.length - 1].getBoundingClientRect();
-      if (event.clientY < first.top) to = Number(rows[0].dataset.queueIndex);
-      else if (event.clientY > last.bottom)
-        to = Number(rows[rows.length - 1].dataset.queueIndex);
-    }
-    reorder.to = to;
-    reorder.offset = event.clientY - reorder.startY;
+    reorder.offset =
+      event.clientY - reorder.startY + (list.scrollTop - reorder.startScrollTop);
     setMobileQueueReorder({
       from: reorder.from,
       to: reorder.to,
       offset: reorder.offset,
       active: true,
+      rowHeight: reorder.rowHeight,
     });
   }
   function finishMobileQueueReorder(
     event: ReactPointerEvent<HTMLButtonElement>,
   ) {
     const reorder = mobileQueueReorderRef.current;
-    if (reorder?.timer !== null && reorder?.timer !== undefined)
-      window.clearTimeout(reorder.timer);
     mobileQueueReorderRef.current = null;
     setMobileQueueReorder(null);
-    if (
-      reorder?.active &&
-      reorder.pointerId === event.pointerId &&
-      reorder.from !== reorder.to
-    )
+    if (reorder && reorder.pointerId === event.pointerId && reorder.from !== reorder.to)
       void run(() => api.queueMove(reorder.from, reorder.to));
   }
   function cancelMobileQueueReorder() {
-    if (
-      mobileQueueReorderRef.current?.timer !== null &&
-      mobileQueueReorderRef.current?.timer !== undefined
-    )
-      window.clearTimeout(mobileQueueReorderRef.current.timer);
     mobileQueueReorderRef.current = null;
     setMobileQueueReorder(null);
+  }
+  const queueSwipeRemoveThreshold = 0.32;
+  function beginMobileQueueSwipe(
+    event: ReactPointerEvent<HTMLElement>,
+    index: number,
+  ) {
+    if (mobileQueueReorderRef.current) return;
+    // The sheet captures the pointer on its own root, which would retarget every
+    // later move away from this row. Keep the gesture local, as the drag handle does.
+    event.stopPropagation();
+    mobileQueueSwipeRef.current = {
+      index,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      width: event.currentTarget.getBoundingClientRect().width || 1,
+      axis: "undecided",
+    };
+  }
+  function moveMobileQueueSwipe(event: ReactPointerEvent<HTMLElement>) {
+    const swipe = mobileQueueSwipeRef.current;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - swipe.startX;
+    const deltaY = event.clientY - swipe.startY;
+    if (swipe.axis === "undecided") {
+      if (Math.abs(deltaY) > 10 && Math.abs(deltaY) >= Math.abs(deltaX)) {
+        swipe.axis = "vertical";
+        return;
+      }
+      if (Math.abs(deltaX) <= 12 || Math.abs(deltaX) < Math.abs(deltaY) * 1.3)
+        return;
+      swipe.axis = "horizontal";
+      // The sheet must not follow a sideways gesture, nor swallow the release.
+      cancelMobileSheetDrag("queue");
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    if (swipe.axis !== "horizontal") return;
+    setMobileQueueSwipe({
+      index: swipe.index,
+      offset: deltaX,
+      width: swipe.width,
+      releasing: false,
+    });
+  }
+  function finishMobileQueueSwipe(event: ReactPointerEvent<HTMLElement>) {
+    const swipe = mobileQueueSwipeRef.current;
+    mobileQueueSwipeRef.current = null;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    if (swipe.axis !== "horizontal") return;
+    // A committed swipe must not also register as a tap on the song.
+    mobileSheetSuppressClick.current = true;
+    window.setTimeout(() => {
+      mobileSheetSuppressClick.current = false;
+    }, 0);
+    const travelled = event.clientX - swipe.startX;
+    if (Math.abs(travelled) < swipe.width * queueSwipeRemoveThreshold) {
+      setMobileQueueSwipe({
+        index: swipe.index,
+        offset: 0,
+        width: swipe.width,
+        releasing: true,
+      });
+      window.setTimeout(
+        () =>
+          setMobileQueueSwipe((current) =>
+            current?.index === swipe.index ? null : current,
+          ),
+        220,
+      );
+      return;
+    }
+    setMobileQueueSwipe({
+      index: swipe.index,
+      offset: Math.sign(travelled) * swipe.width,
+      width: swipe.width,
+      releasing: true,
+    });
+    navigator.vibrate?.(10);
+    window.setTimeout(() => {
+      void run(() => api.queueRemove(swipe.index));
+      setMobileQueueSwipe((current) =>
+        current?.index === swipe.index ? null : current,
+      );
+    }, 170);
+  }
+  function cancelMobileQueueSwipe() {
+    const swipe = mobileQueueSwipeRef.current;
+    mobileQueueSwipeRef.current = null;
+    if (!swipe) return;
+    setMobileQueueSwipe((current) =>
+      current?.index === swipe.index ? null : current,
+    );
   }
   function beginMetadataSheetDrag(event: ReactPointerEvent<HTMLElement>) {
     const target = event.target;
@@ -2157,7 +2579,7 @@ export default function App() {
         setRoots((prior) => [
           ...new Set([...prior, ...scanned.map((track) => track.rootPath)]),
         ]);
-        setMessage(
+        showToast(
           `Opened ${supported.length} ${supported.length === 1 ? "song" : "songs"}.`,
         );
         return;
@@ -2184,9 +2606,9 @@ export default function App() {
       setRoots((prior) =>
         prior.includes(musicDirectory) ? prior : [...prior, musicDirectory],
       );
-      setMessage(
-        `Imported ${imported} ${imported === 1 ? "song" : "songs"}.${failures.length ? ` ${failures.length} file${failures.length === 1 ? "" : "s"} skipped.` : ""}`,
-      );
+      const importMessage = `Imported ${imported} ${imported === 1 ? "song" : "songs"}.${failures.length ? ` ${failures.length} file${failures.length === 1 ? "" : "s"} skipped.` : ""}`;
+      if (failures.length) setMessage(importMessage);
+      else showToast(importMessage);
     } catch (error) {
       setMessage(`Music import failed: ${String(error)}`);
     } finally {
@@ -2337,6 +2759,110 @@ export default function App() {
     });
   }
 
+  function sharedTrackIsOnDevice(song: SharedSongItem): Track | undefined {
+    const title = normalizeText(song.title);
+    const artist = normalizeText(song.artist);
+    const artistIsUnknown = !artist || ["unknown", "unknown artist", "n a", "null", "undefined"].includes(artist);
+    return tracks.find((track) => normalizeText(track.title) === title && (artistIsUnknown || normalizeText(track.artist) === artist));
+  }
+
+  async function findSharedDownload(song: SharedSongItem): Promise<YoutubeSearchResult | null> {
+    const normalizedArtist = normalizeText(song.artist);
+    const artistIsUnknown = !normalizedArtist || ["unknown", "unknown artist", "n a", "null", "undefined"].includes(normalizedArtist);
+    const querySong = { title: song.title, artist: artistIsUnknown ? "" : song.artist, durationSeconds: null };
+    const results = await api.youtubeSearch(songQuery(querySong), 10, 0, false, false);
+    const match = matchYoutubeSong(querySong, results);
+    return match ? { ...match, title: song.title, artist: song.artist } : null;
+  }
+
+  async function downloadSharedSong(song: SharedSongItem) {
+    if (sharedDownloadBusy || sharedTrackIsOnDevice(song)) return;
+    setSharedDownloadBusy(true);
+    setPendingCloudDownload(songIdentity(song));
+    try {
+      const result = await findSharedDownload(song);
+      if (!result) {
+        showToast(`Couldn’t find a confident download match for “${song.title}”.`);
+        return;
+      }
+      const queued = await queueYoutubeDownload(result, undefined, undefined, true);
+      if (queued) showToast(`Added “${song.title}” to Downloads.`);
+    } catch {
+      showToast("Couldn’t find a download source. Check your connection and try again.");
+    } finally {
+      setSharedDownloadBusy(false);
+      setPendingCloudDownload(null);
+    }
+  }
+
+  async function downloadSharedPlaylist(title: string, songs: SharedSongItem[]) {
+    if (sharedDownloadBusy) return;
+    const missing = songs.filter((song) => !sharedTrackIsOnDevice(song));
+    if (!missing.length) {
+      showToast("All songs in this playlist are already on your device.");
+      return;
+    }
+
+    setSharedDownloadBusy(true);
+    setMessage("");
+    const resolved: { result: YoutubeSearchResult }[] = [];
+    const unresolved: string[] = [];
+    const seenUrls = new Set(youtubeDownloads.filter((item) => !["failed", "cancelled"].includes(item.status)).map((item) => item.url));
+    try {
+      for (const [index, song] of missing.entries()) {
+        setMessage(`Finding ${index + 1} of ${missing.length} playlist downloads…`);
+        try {
+          const result = await findSharedDownload(song);
+          if (!result) {
+            unresolved.push(song.title);
+            continue;
+          }
+          if (seenUrls.has(result.url)) continue;
+          seenUrls.add(result.url);
+          resolved.push({ result });
+        } catch {
+          unresolved.push(song.title);
+        }
+      }
+
+      if (!resolved.length) {
+        showToast(unresolved.length ? "No confident download matches were found." : "These songs are already in Downloads.");
+        return;
+      }
+
+      const batch = createDownloadBatch(title, resolved.length);
+      let queued = 0;
+      for (const [index, item] of resolved.entries()) {
+        const result = await queueYoutubeDownload(item.result, undefined, batch(index), true);
+        if (result) queued += 1;
+      }
+      showToast(unresolved.length
+        ? `Queued ${queued} songs. ${unresolved.length} couldn’t be matched confidently.`
+        : `Queued ${queued} songs from ${title}.`);
+    } finally {
+      setSharedDownloadBusy(false);
+      if (messageTimeout.current === null) setMessage("");
+    }
+  }
+
+  async function downloadPlaylist(playlist: Playlist) {
+    if (playlistDownloadBusy || sharedDownloadBusy) return;
+    setPlaylistActionsOpen(false);
+    const cloudPlaylist = cloudPlaylists.find((item) => item.id === playlist.id);
+    const songs = (cloudPlaylist?.songs ?? []).filter((song) => isKnownArtist(song.artist));
+    if (!songs.length) {
+      showToast("This playlist has no cloud songs to download.");
+      return;
+    }
+
+    setPlaylistDownloadBusy(playlist.id);
+    try {
+      await downloadSharedPlaylist(playlist.name, songs);
+    } finally {
+      setPlaylistDownloadBusy(null);
+    }
+  }
+
   async function queueSelectedPlaylistSongs(songs: YoutubeSearchResult[]) {
     const playlist = playlistSelection;
     setPlaylistSelection(null);
@@ -2366,7 +2892,7 @@ export default function App() {
       setPanelView("downloads");
       setShowPanel(true);
       if (queued > 0)
-        setMessage(
+        showToast(
           `Added ${queued} ${queued === 1 ? "song" : "songs"} from “${playlist.title}”.`,
         );
     }
@@ -2382,11 +2908,11 @@ export default function App() {
       );
     if (matching.length) {
       const trackIds = matching.map((track) => track.id);
-      if (matching[0].id === player.currentTrackId) {
+      if (matching[0].id === player.currentTrackId && playbackSource === sourceId("download", item.id)) {
         await run(api.toggle);
         return;
       }
-      await run(() => api.playCollection(trackIds, trackIds[0]));
+      await run(() => startSource(trackIds, trackIds[0], sourceId("download", item.id)));
     } else
       setMessage(
         "The downloaded audio could not be found in Music/MichoPlay. Try refreshing the library.",
@@ -2480,7 +3006,7 @@ export default function App() {
           setTracks(scanned);
           setPlayer(await api.state());
           setRoots(nextRoots);
-          setMessage(
+          showToast(
             `Added ${count} ${count === 1 ? "song" : "songs"} from ${name}.`,
           );
         })
@@ -2506,7 +3032,7 @@ export default function App() {
           ...paths.map((path) => path.replace(/[\\/][^\\/]+$/, "")),
         ]),
       ]);
-      setMessage(
+      showToast(
         `Added ${paths.length} selected ${paths.length === 1 ? "song" : "songs"} and scanned their folders.`,
       );
     } catch (error) {
@@ -2532,6 +3058,57 @@ export default function App() {
       section: "Playlists",
       detail: { kind: "playlist", key: youtube.id, title: youtube.name },
     }, isAndroid ? "youtube" : "home");
+  }
+  function openDiscoverPage() {
+    openDiscoverBrowse();
+  }
+  function openDiscoverBrowse(seedArtist = "") {
+    setDiscoverySearchRequest(0);
+    setDiscoveryInitialTrack(null);
+    setDiscoveryInitialLocalTrack(null);
+    setDiscoveryInitialQuery("");
+    setDiscoverySeedOverride(seedArtist.trim());
+    setSearchOpen(false);
+    setDiscoveryBrowseRequest((current) => current + 1);
+    navigate({ section: "Discover" });
+  }
+  function openDiscoverSearch(query?: string) {
+    if (!query?.trim()) {
+      openDiscoverBrowse();
+      return;
+    }
+    setDiscoveryInitialTrack(null);
+    setDiscoveryInitialLocalTrack(null);
+    setDiscoverySeedOverride("");
+    setDiscoveryBrowseRequest(0);
+    setSearchOpen(false);
+    setDiscoveryInitialQuery(query.trim());
+    setDiscoverySearchRequest((current) => current + 1);
+    navigate({ section: "Discover" });
+  }
+  function openDiscoveryTrack(track: DiscoveryTrack) {
+    setDiscoveryInitialTrack(track);
+    setDiscoveryInitialLocalTrack(null);
+    setDiscoverySeedOverride("");
+    setDiscoveryInitialQuery("");
+    setDiscoveryBrowseRequest(0);
+    setDiscoverySearchRequest((current) => current + 1);
+    navigate({ section: "Discover" });
+  }
+  function openLocalTrackRadio(track: Track) {
+    setMenu(null);
+    setDiscoveryInitialTrack(null);
+    setDiscoveryInitialLocalTrack(track);
+    setDiscoveryInitialQuery("");
+    setDiscoverySeedOverride("");
+    setDiscoveryBrowseRequest(0);
+    setSearchOpen(false);
+    setDiscoverySearchRequest((current) => current + 1);
+    navigate({ section: "Discover" });
+  }
+  function openLocalArtistsLike(track: Track) {
+    setMenu(null);
+    openDiscoverBrowse(track.artist);
   }
   function openSpotifyPage() {
     navigate({ section: "Spotify" });
@@ -2580,7 +3157,7 @@ export default function App() {
       const remaining = await api.deleteTrack(track.id);
       setTracks(remaining);
       setPlayer(await api.state());
-      setMessage(`Deleted “${track.title}” from your device.`);
+      showToast(`Deleted “${track.title}” from your device.`);
       return true;
     } catch (error) {
       if (isAndroid) setMessage(String(error));
@@ -2605,9 +3182,8 @@ export default function App() {
       message: `“${playlist.name}” and its song list will be removed. Your music files will stay untouched.`,
       label: "Delete playlist",
       confirm: () => {
-        setPlaylists((prior) =>
-          prior.filter((item) => item.id !== playlist.id),
-        );
+        void queueLibraryChange({ kind: "playlist-delete", playlistId: playlist.id });
+        setPlaylists((prior) => prior.filter((item) => item.id !== playlist.id));
         navigate({ section: "Playlists" });
         setConfirmation(null);
         setPlaylistActionsOpen(false);
@@ -2621,6 +3197,7 @@ export default function App() {
       message: `“${track.title}” will be removed from “${playlist.name}”.`,
       label: "Remove song",
       confirm: () => {
+        void removeCloudPlaylistTrack(playlist, track);
         setPlaylists((prior) =>
           prior.map((item) =>
             item.id === playlist.id
@@ -2636,11 +3213,46 @@ export default function App() {
       },
     });
   }
-  function toggleFavorite(id: number) {
-    setFavorites((prior) =>
-      prior.includes(id) ? prior.filter((item) => item !== id) : [...prior, id],
-    );
+  function confirmRemoveCloudPlaylistSong(playlist: Playlist, song: CloudSongRow) {
+    setConfirmationError(null);
+    setConfirmation({
+      title: "Remove song from playlist?",
+      message: `“${song.title}” will be removed from “${playlist.name}”.`,
+      label: "Remove song",
+      confirm: async () => {
+        if (!backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) {
+          showToast("Sign in and turn on playlist sync to remove this cloud song.");
+          return false;
+        }
+        const cloudPlaylist = cloudPlaylists.find((item) => item.id === playlist.id);
+        if (!cloudPlaylist) {
+          showToast("This cloud playlist is unavailable. Sync your library and try again.");
+          return false;
+        }
+        await queueLibraryChange({ kind: "song-delete", playlistId: playlist.id, entryId: song.id, song: { title: song.title, artist: song.artist } });
+        if (accountSessionRef.current !== backendUser.id) return false;
+        const updated = cloudPlaylists.map((item) => item.id === playlist.id ? { ...item, songs: item.songs.filter((entry) => entry.id !== song.id) } : item);
+        setCloudPlaylists(updated); saveStoredData("cloud-playlists", JSON.stringify(updated));
+        return true;
+      },
+    });
   }
+  function storeDiscoveryMetadata(trackId: number, discovery: DiscoveryTrack) {
+    const metadata = { url: discovery.url, artwork: discovery.artwork, spotify_url: discovery.spotify_url };
+    const savedMetadata = stored<Record<string, typeof metadata>>("discovery-track-metadata", {});
+    savedMetadata[String(trackId)] = metadata;
+    saveStoredData("discovery-track-metadata", JSON.stringify(savedMetadata));
+    return metadata;
+  }
+  function toggleFavorite(id: number, discovery?: { url?: string; artwork?: string; spotify_url?: string }) {
+    const adding = !favorites.includes(id);
+    setFavorites((prior) => prior.includes(id) ? prior.filter((item) => item !== id) : [...prior, id]);
+    const track = tracks.find((item) => item.id === id);
+    if (!track || !backendUser || !backendSettings?.cloud_sync_enabled || !backendSettings.playlist_sync_enabled) return;
+    if (!isKnownArtist(track.artist)) return;
+    void queueLibraryChange({ kind: "favorite", saved: adding, song: { title: track.title, artist: track.artist, ...(discovery ? { source_url: discovery.url, image_url: discovery.artwork, spotify_url: discovery.spotify_url } : {}) } });
+  }
+
   function hideTrack(track: Track) {
     setHiddenTrackIds((prior) =>
       prior.includes(track.id) ? prior : [...prior, track.id],
@@ -2775,9 +3387,33 @@ export default function App() {
         ),
     [listeningHistory, trackMap, hiddenTrackSet],
   );
+  const listeningArtistSeeds = useMemo(() => {
+    const knownArtist = (value: string) => value.trim() && !/^(unknown(?: artist)?|n\/a|none|null|-)$/i.test(value.trim());
+    const scores = new Map<string, { name: string; playCount: number; lastPlayedAt: number }>();
+    for (const entry of listeningHistory) {
+      const name = trackMap.get(entry.trackId)?.artist.trim() ?? "";
+      if (!knownArtist(name)) continue;
+      const key = name.toLocaleLowerCase();
+      const score = scores.get(key) ?? { name, playCount: 0, lastPlayedAt: 0 };
+      score.playCount += Math.max(0, entry.playCount || 0);
+      score.lastPlayedAt = Math.max(score.lastPlayedAt, entry.lastPlayedAt || 0);
+      scores.set(key, score);
+    }
+    if (!scores.size) {
+      for (const track of tracks) {
+        const name = track.artist.trim();
+        if (knownArtist(name) && !scores.has(name.toLocaleLowerCase())) scores.set(name.toLocaleLowerCase(), { name, playCount: 0, lastPlayedAt: 0 });
+      }
+    }
+    return [...scores.values()].sort((a, b) => b.playCount - a.playCount || b.lastPlayedAt - a.lastPlayedAt).slice(0, 8);
+  }, [listeningHistory, trackMap, tracks]);
+  const listeningArtists = useMemo(() => listeningArtistSeeds.slice(0, 4).map(({ name }) => name), [listeningArtistSeeds]);
+  const recommendationArtistSeeds = useMemo(() => listeningArtistSeeds.slice(0, 5), [listeningArtistSeeds]);
   const nowPlayingTrack = current;
   const nowPlayingIsActive = current !== null && player.isPlaying;
-  const footerTrack = current ?? recentTracks[0] ?? null;
+  const savedStartupTrack = savedStartupTrackId !== null && !hiddenTrackSet.has(savedStartupTrackId)
+    ? trackMap.get(savedStartupTrackId) : null;
+  const footerTrack = current ?? (!playbackRestoreComplete.current ? savedStartupTrack : null) ?? recentTracks[0] ?? null;
   const desktopLyricsOpen = !isAndroid && lyricsOpen && Boolean(footerTrack);
   useEffect(() => {
     const version = ++lyricsRequestVersion.current;
@@ -2806,7 +3442,7 @@ export default function App() {
     };
   }, [footerTrack?.id]);
   function handleLyricsImported(trackId: number, result: LyricsData) {
-    if (result.savedToFile) setMessage("Lyrics saved to the audio file.");
+    if (result.savedToFile) showToast("Lyrics saved to the audio file.");
     if (footerTrack?.id === trackId) {
       lyricsRequestVersion.current += 1;
       setLyricsText(result.text);
@@ -2837,6 +3473,7 @@ export default function App() {
         if (!item || !button) return;
         const isPlaying =
           item.status === "completed" &&
+          playbackSource === sourceId("download", item.id) &&
           player.isPlaying &&
           tracksForDownload(item, tracks, youtubeDirectory).some(
             (track) => track.id === player.currentTrackId,
@@ -2856,6 +3493,7 @@ export default function App() {
     panelView,
     showPanel,
     downloadPlaybackKey,
+    playbackSource,
     tracks,
     youtubeDirectory,
     player.currentTrackId,
@@ -2897,8 +3535,9 @@ export default function App() {
           });
         groups.get(folder.path)!.tracks.push(track);
       }
-    return [...groups.values()].sort((a, b) => a.title.localeCompare(b.title));
-  }, [availableTracks]);
+    return [...groups.values()].sort((a, b) =>
+      compareCollectionUsage(collectionUsage, sourceId("folder", a.key), sourceId("folder", b.key)) || a.title.localeCompare(b.title));
+  }, [availableTracks, collectionUsage]);
   const folderDetailKey =
     page.detail?.kind === "folder" ? page.detail.key : null;
   const selectedFolder = folderDetailKey
@@ -2927,8 +3566,9 @@ export default function App() {
         });
       groups.get(key)!.tracks.push(track);
     }
-    return [...groups.values()].sort((a, b) => a.title.localeCompare(b.title));
-  }, [availableTracks]);
+    return [...groups.values()].sort((a, b) =>
+      compareCollectionUsage(collectionUsage, sourceId("album", a.key), sourceId("album", b.key)) || a.title.localeCompare(b.title));
+  }, [availableTracks, collectionUsage]);
   const artists = useMemo(() => {
     const groups = new Map<string, Collection>();
     for (const track of availableTracks) {
@@ -2941,8 +3581,9 @@ export default function App() {
         });
       groups.get(track.artist)!.tracks.push(track);
     }
-    return [...groups.values()].sort((a, b) => a.title.localeCompare(b.title));
-  }, [availableTracks]);
+    return [...groups.values()].sort((a, b) =>
+      compareCollectionUsage(collectionUsage, sourceId("artist", a.key), sourceId("artist", b.key)) || a.title.localeCompare(b.title));
+  }, [availableTracks, collectionUsage]);
   const sidebarPlaylistItems = useMemo(() => {
     const items = playlists.filter(
       (item) =>
@@ -2953,8 +3594,9 @@ export default function App() {
     );
     if (sidebarLibrarySort === "az")
       items.sort((a, b) => a.name.localeCompare(b.name));
+    else items.sort((a, b) => compareCollectionUsage(collectionUsage, sourceId("playlist", a.id), sourceId("playlist", b.id)));
     return items;
-  }, [playlists, sidebarLibrarySearch, sidebarLibrarySort]);
+  }, [playlists, sidebarLibrarySearch, sidebarLibrarySort, collectionUsage]);
   const collectionTracks = useMemo(() => {
     const detail = page.detail;
     if (page.section === "Recently Played") return recentTracks;
@@ -2982,8 +3624,46 @@ export default function App() {
     recentTracks,
     hiddenTrackSet,
   ]);
+  const cloudFavoriteOnlySongs = useMemo(() => cloudFavorites.filter((song) =>
+    isKnownArtist(song.artist) && !tracks.some((track) =>
+      normalizeText(track.title) === normalizeText(song.title) && normalizeText(track.artist) === normalizeText(song.artist),
+    ),
+  ), [cloudFavorites, tracks]);
+  const cloudOnlySongs = useMemo<CloudSongRow[]>(() => {
+    const findLocal = (song: Pick<CloudSongRow, "title" | "artist">) => tracks.some((track) =>
+      normalizeText(track.title) === normalizeText(song.title) && normalizeText(track.artist) === normalizeText(song.artist),
+    );
+    if (page.section === "Favorites") {
+      return cloudFavoriteOnlySongs;
+    }
+    if (page.detail?.kind === "playlist") {
+      const playlist = cloudPlaylists.find((item) => item.id === page.detail?.key);
+      return (playlist?.songs ?? []).filter((song) => isKnownArtist(song.artist) && !findLocal(song)).map((song) => ({
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        image_url: song.image_url,
+        spotify_url: song.spotify_url,
+        source_url: song.source_url,
+      }));
+    }
+    return [];
+  }, [page.section, page.detail, tracks, cloudPlaylists, cloudFavoriteOnlySongs]);
   const deferredInlineSearch = useDeferredValue(inlineSearch);
   const inlineSearchTerm = deferredInlineSearch.trim().toLocaleLowerCase();
+  const visibleCloudOnlySongs = useMemo(() => {
+    if (!inlineSearchTerm) return cloudOnlySongs;
+    const query = normalizeText(inlineSearchTerm);
+    return cloudOnlySongs.filter((song) => normalizeText(`${song.title} ${song.artist}`).includes(query));
+  }, [cloudOnlySongs, inlineSearchTerm]);
+  const collectionSongCount = collectionTracks.length + cloudOnlySongs.length;
+  const cloudPlaylistExtraCounts = useMemo(() => new Map(cloudPlaylists.map((playlist) => [
+    playlist.id,
+    playlist.songs.filter((song) => isKnownArtist(song.artist) && !tracks.some((track) =>
+      normalizeText(track.title) === normalizeText(song.title) && normalizeText(track.artist) === normalizeText(song.artist),
+    )).length,
+  ])), [cloudPlaylists, tracks]);
+  const playlistSongCount = (playlist: Playlist) => playlist.trackIds.length + (cloudPlaylistExtraCounts.get(playlist.id) ?? 0);
   const visibleTracks = useMemo(
     () =>
       collectionTracks.filter(
@@ -3008,10 +3688,14 @@ export default function App() {
     () => collectionTracks.reduce((sum, track) => sum + track.durationMs, 0),
     [collectionTracks],
   );
-  const collectionHasCurrent = useMemo(
-    () => collectionTracks.some((track) => track.id === player.currentTrackId),
-    [collectionTracks, player.currentTrackId],
-  );
+  const currentPageSource = pageSourceId(page);
+  const collectionHasCurrent = playbackSource === currentPageSource && player.currentTrackId !== null;
+  const collectionShuffleActive = collectionHasCurrent
+    ? player.shuffle
+    : (collectionShuffle[currentPageSource] ?? false);
+  const collectionPlayer = useMemo(() => collectionHasCurrent ? player : {
+    ...player, currentTrackId: null, isPlaying: false,
+  }, [player, collectionHasCurrent]);
   const sortedVisibleTracks = useMemo(() => {
     const sorted = [...visibleTracks];
     const compareTitle = (a: Track, b: Track) =>
@@ -3029,13 +3713,42 @@ export default function App() {
       sorted.sort((a, b) => b.durationMs - a.durationMs || compareTitle(a, b));
     return sorted;
   }, [visibleTracks, sortBy]);
-  const heading = selectedPlaylist?.name ?? page.detail?.title ?? page.section;
+  const cloudVirtualTracks = useMemo(() => visibleCloudOnlySongs.map((song, index): Track => ({
+    id: -(index + 1), path: "", title: song.title, artist: song.artist, album: song.album ?? "", genre: "",
+    releaseDate: "", addedAt: 0, durationMs: 0, folderPath: "", folderName: "", rootPath: "", folders: [], artworkKey: null, hasLyrics: false,
+  })), [visibleCloudOnlySongs]);
+  const cloudSongsByTrackId = useMemo(() => {
+    const cloudSongs = new Map<number, CloudSongRow>();
+    cloudVirtualTracks.forEach((track, index) => {
+      const song = visibleCloudOnlySongs[index];
+      if (song) cloudSongs.set(track.id, song);
+    });
+    return cloudSongs;
+  }, [cloudVirtualTracks, visibleCloudOnlySongs]);
+  const activeCloudMenuSong = menu ? cloudSongsByTrackId.get(menu.track.id) : undefined;
+  const mergedVisibleTracks = useMemo(() => {
+    const titleOrder = (left: Track, right: Track) => left.title.localeCompare(right.title, undefined, { numeric: true, sensitivity: "base" });
+    return [...sortedVisibleTracks, ...cloudVirtualTracks].sort((left, right) => {
+      const titleComparison = titleOrder(left, right);
+      if (sortBy === "titleAsc") return titleComparison;
+      if (sortBy === "titleDesc") return -titleComparison;
+      if (sortBy === "durationAsc") return left.durationMs - right.durationMs || titleComparison;
+      if (sortBy === "durationDesc") return right.durationMs - left.durationMs || titleComparison;
+      return right.addedAt - left.addedAt || titleComparison;
+    });
+  }, [sortedVisibleTracks, cloudVirtualTracks, sortBy]);
+  const heading = sharedPreview?.status === "song"
+    ? sharedPreview.song.title
+    : sharedPreview?.status === "playlist"
+      ? sharedPreview.playlist.title
+      : selectedPlaylist?.name ?? page.detail?.title ?? page.section;
   const firstArt = useMemo(
     () => collectionTracks.find((track) => track.artworkKey)?.artworkKey,
     [collectionTracks],
   );
   const headingArt = useArtwork(firstArt);
   const listPage =
+    Boolean(sharedPreview) ||
     Boolean(page.detail) ||
     page.section === "Songs" ||
     page.section === "Favorites" ||
@@ -3109,7 +3822,7 @@ export default function App() {
         result: {
           type: "Playlist",
           title: playlist.name,
-          subtitle: `Playlist · ${playlistTracks.length} ${playlistTracks.length === 1 ? "song" : "songs"}`,
+          subtitle: `Playlist · ${playlistSongCount(playlist)} ${playlistSongCount(playlist) === 1 ? "song" : "songs"}`,
           artworkKey:
             playlistTracks.find((track) => track.artworkKey)?.artworkKey ??
             null,
@@ -3137,6 +3850,7 @@ export default function App() {
     albums,
     folders,
     playlists,
+    cloudPlaylistExtraCounts,
     trackMap,
     normalizedTrackSearch,
     hiddenTrackSet,
@@ -3218,6 +3932,8 @@ export default function App() {
             .then(async (paths) => {
               if (!paths.length) return;
               const scanned = await api.openAudioFiles(paths);
+              playbackSourceRef.current = null;
+              setPlaybackSource(null);
               setTracks(scanned);
               setPlayer(await api.state());
               setRoots((prior) => [
@@ -3356,31 +4072,69 @@ export default function App() {
     currentArtworkDataUrl,
     player.isPlaying,
   ]);
-  const playCollection = (track: Track, items = sortedVisibleTracks) => {
-    if (track.id === player.currentTrackId) {
+  // Source identity is explicit: equal song lists still represent different collections.
+  function startSource(trackIds: number[], startId: number, source: string) {
+    if (!trackIds.length) return Promise.resolve();
+    // Rapid taps must commit source ownership in the same order as native playback.
+    const operation = playbackStartChain.current.catch(() => undefined).then(async () => {
+      const before = await api.state();
+      const shouldShuffle = collectionShuffle[source] ?? false;
+      if (before.shuffle !== shouldShuffle) await api.shuffle();
+      await api.playCollection(trackIds, startId);
+      playbackSourceRef.current = source;
+      setPlaybackSource(source);
+      const state = await api.state();
+      latestPlayerSnapshot.current = state;
+      setPlayer(state);
+      saveStoredData("playback-session", JSON.stringify({
+        sourceId: source, currentTrackId: state.currentTrackId,
+        queue: state.currentTrackId === null ? state.queue : [state.currentTrackId, ...state.queue],
+        positionMs: state.positionMs, isPlaying: state.isPlaying,
+      } satisfies SavedPlaybackSession));
+      setCollectionUsage((prior) => ({ ...prior,
+        [source]: { plays: (prior[source]?.plays ?? 0) + 1, lastPlayedAt: Date.now() },
+      }));
+    });
+    playbackStartChain.current = operation;
+    return operation;
+  }
+  const playCollection = (track: Track, items = sortedVisibleTracks, source = currentPageSource) => {
+    if (track.id === player.currentTrackId && playbackSource === source) {
       void run(api.toggle);
       return;
     }
-    void run(() =>
-      api.playCollection(
-        items.map((item) => item.id),
-        track.id,
-      ),
-    );
+    void run(() => startSource(items.map((item) => item.id), track.id, source));
   };
-  const isCollectionCurrent = (item: Collection) => {
-    const trackIds = new Set(item.tracks.map((track) => track.id));
-    return (
-      player.currentTrackId !== null &&
-      trackIds.has(player.currentTrackId) &&
-      player.queue.every((id) => trackIds.has(id))
-    );
+  const collectionStartTrack = (items: Track[], source: string) => {
+    if (!items.length) return null;
+    const startIndex = collectionShuffle[source] && items.length > 1
+      ? 1 + Math.floor(Math.random() * (items.length - 1))
+      : 0;
+    return items[startIndex];
   };
-  const playCardCollection = (item: Collection) => {
+  const isCollectionCurrent = (item: Collection, kind: "folder" | "playlist" | "album" | "artist") =>
+    player.currentTrackId !== null && playbackSource === sourceId(kind, item.key);
+  const playCardCollection = (item: Collection, kind: "folder" | "playlist" | "album" | "artist") => {
     const trackIds = item.tracks.map((track) => track.id);
     if (!trackIds.length) return;
-    if (isCollectionCurrent(item)) void run(api.toggle);
-    else void run(() => api.playCollection(trackIds, trackIds[0]));
+    if (isCollectionCurrent(item, kind)) void run(api.toggle);
+    else {
+      const source = sourceId(kind, item.key);
+      const start = collectionStartTrack(item.tracks, source);
+      if (start) void run(() => startSource(trackIds, start.id, source));
+    }
+  };
+  const shuffleCollection = () => {
+    // The live player wins while this collection owns the queue; toggling it
+    // there also records the preference for the next time it starts.
+    if (collectionHasCurrent) {
+      void toggleShuffle();
+      return;
+    }
+    setCollectionShuffle((prior) => ({
+      ...prior,
+      [currentPageSource]: !collectionShuffleActive,
+    }));
   };
   function openTrackMenu(track: Track, event: MouseEvent) {
     event.preventDefault();
@@ -3388,15 +4142,525 @@ export default function App() {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     openTrackMenuAt(track, rect);
   }
-  function openTrackMenuAt(track: Track, rect: DOMRect) {
+  function openTrackMenuAt(track: Track, rect: DOMRect, queueIndex?: number) {
     setMenu({
       track,
       x: Math.max(8, Math.min(window.innerWidth - 235, rect.right - 225)),
       y: Math.max(8, Math.min(window.innerHeight - 390, rect.bottom + 5)),
+      queueIndex,
     });
     setPlaylistSubmenu(false);
     setPlaylistSearch("");
     setAppMenu(false);
+  }
+  function openSharedLink(reference: SharedLinkReference) {
+    const requestId = ++sharedPreviewRequest.current;
+    setSharedDownloadBusy(false);
+    setSharedPreview({ status: "loading" });
+    setLyricsOpen(false);
+    setSearchOpen(false);
+    setAppMenu(false);
+    restoreMobileTab("home");
+    requestAnimationFrame(() => contentScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" }));
+    const request = reference.type === "song"
+      ? backend.sharedSong(reference.token)
+      : backend.sharedPlaylist(reference.token);
+    void request.then((share) => {
+      if (requestId !== sharedPreviewRequest.current) return;
+      if (share.type === "song") setSharedPreview({ status: "song", song: share });
+      else setSharedPreview({ status: "playlist", playlist: share });
+    }).catch(() => {
+      if (requestId === sharedPreviewRequest.current) {
+        setSharedPreview({ status: "error", message: "This shared link may have expired, been removed, or is invalid." });
+      }
+    });
+  }
+  function closeSharedPreview() {
+    sharedPreviewRequest.current += 1;
+    setSharedPreview(null);
+    setSharedDownloadBusy(false);
+  }
+  function signInToBackend() {
+    setBackendAuthError("");
+    setBackendAuthBusy(true);
+    void beginGoogleSignIn().then(() => {
+      showToast("Finish signing in with Google in your browser.");
+    }).catch((error) => {
+      const friendlyMessage = googleSignInExchangeError(error);
+      setBackendAuthError(friendlyMessage);
+      showToast(friendlyMessage);
+    }).finally(() => setBackendAuthBusy(false));
+  }
+  function markBackendSynced(userId: string) {
+    const syncedAt = new Date().toISOString();
+    setBackendLastSyncedAt(syncedAt); setBackendSyncError("");
+    saveStoredData(`backend-last-synced-${userId}`, JSON.stringify(syncedAt));
+  }
+  async function alignBackendTimezone(user: BackendUser, settings: BackendSettings) {
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Lusaka";
+    if (!detected || settings.timezone === detected) return settings;
+    try {
+      const updated = await backend.updateSettings({ timezone: detected });
+      setBackendSettings(updated);
+      syncStateRef.current.backendSettings = updated;
+      saveStoredData("backend-settings", JSON.stringify(updated));
+      saveStoredData(`backend-settings-${user.id}`, JSON.stringify(updated));
+      return updated;
+    } catch {
+      return settings;
+    }
+  }
+  const latestListeningFlush = useRef(flushListeningEvents);
+  latestListeningFlush.current = flushListeningEvents;
+  useEffect(() => {
+    if (!isTauri()) return;
+    const source = playbackSource ?? "";
+    const playbackSourceKind = source.includes("favorites") ? "favorites" : source.includes("playlist") ? "playlist" : source.includes("discovery") ? "discovery" : source.includes("queue") ? "queue" : "library";
+    const enabled = backendUser && backendSettings?.listening_history_enabled && backendSettings.analytics_sync_enabled && !privateSessionActive;
+    void api.listeningSetContext(enabled ? { ownerId: backendUser.id, deviceId: deviceNameAndPlatform().id, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", playbackSource: playbackSourceKind, playlistId: playbackSourceKind === "playlist" ? source.split(":").at(-1) ?? null : null } : null)
+      .catch(() => setBackendSyncError("Listening history could not be saved. Check device storage and try again."));
+  }, [backendUser?.id, backendSettings?.listening_history_enabled, backendSettings?.analytics_sync_enabled, privateSessionActive, playbackSource]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true; let stop: (() => void) | undefined;
+    void listen("cloud-listening-updated", () => { void latestListeningFlush.current(); }).then((dispose) => { if (active) stop = dispose; else dispose(); });
+    return () => { active = false; stop?.(); };
+  }, []);
+  async function openAccountDashboard() {
+    if (!backendUser) {
+      signInToBackend();
+      return;
+    }
+    if (dashboardRequest.current) return;
+    if (!michoplayWebsiteUrl) {
+      showToast("The MichoPlay website address is not configured in this build.");
+      return;
+    }
+    const userId = backendUser.id;
+    const token = apiToken();
+    dashboardRequest.current = true;
+    setDashboardOpening("preparing");
+    setMessage("");
+    try {
+      const { url } = await backend.dashboardAccessUrl();
+      if (accountSessionRef.current !== userId || apiToken() !== token) return;
+      const access = new URL(url);
+      if (access.origin !== new URL(michoplayWebsiteUrl).origin || access.pathname !== "/dashboard/access"
+          || access.username || access.password || !/^[A-Za-z0-9]{64}$/.test(access.searchParams.get("ticket") ?? "")) {
+        throw new Error("Invalid dashboard access link");
+      }
+      setDashboardOpening("opening");
+      if (isTauri()) await openUrl(access.href);
+      else window.location.assign(access.href);
+    } catch (error) {
+      // Opener errors can contain the one-time ticket; only expose safe backend errors.
+      showToast(error instanceof BackendError ? error.message : "Couldn’t open your account. Try again.");
+    } finally {
+      dashboardRequest.current = false;
+      setDashboardOpening(null);
+    }
+  }
+  async function syncBackendNow() {
+    if (!backendUser || !backendSettings || backendSyncInFlight.current) return;
+    if (!backendSettings.cloud_sync_enabled && !backendSettings.listening_history_enabled) {
+      showToast("Turn on Cloud sync or Listening history in Sync & privacy first.");
+      return;
+    }
+    backendSyncInFlight.current = true;
+    setBackendSyncBusy(true);
+    try {
+      await latestYoutubeLibrarySync.current();
+      await syncBackendLibrary(backendUser, backendSettings);
+      await flushListeningEvents(true);
+      if (backendUser.id !== accountSessionRef.current) return;
+      if (libraryOutbox.pending(backendUser.id).length || libraryOutbox.rejected(backendUser.id).length) {
+        showToast("Some changes still need attention. Open Sync issues to review them."); return;
+      }
+      markBackendSynced(backendUser.id);
+      showToast("MichoPlay is synced.");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Couldn’t sync your MichoPlay account.");
+    } finally {
+      backendSyncInFlight.current = false;
+      setBackendSyncBusy(false);
+    }
+  }
+  function activateAccountLibrary(user: BackendUser | null) {
+    if (isTauri()) void api.listeningSetContext(null).catch(() => undefined);
+    const previous = accountSessionRef.current;
+    if (previous === (user?.id ?? null)) return;
+    const current = syncStateRef.current;
+    saveStoredData(`account-library-${previous ?? "guest"}`, JSON.stringify({ playlists: current.playlists, favorites: current.favorites, listeningHistory: current.listeningHistory, cloudFavoriteIds: current.cloudFavoriteIds, cloudPlaylistSync: current.cloudPlaylistSync }));
+    const library = stored<{ playlists: Playlist[]; favorites: number[]; listeningHistory: ListeningRecord[]; cloudFavoriteIds: typeof cloudFavoriteIds; cloudPlaylistSync: typeof cloudPlaylistSync }>(`account-library-${user?.id ?? "guest"}`, { playlists: [], favorites: [], listeningHistory: [], cloudFavoriteIds: {}, cloudPlaylistSync: {} });
+    accountSessionRef.current = user?.id ?? null;
+    historyPullSignature.current = null;
+    setPlaylists(library.playlists); setFavorites(library.favorites); setListeningHistory(library.listeningHistory);
+    setCloudPlaylists([]); setCloudFavorites([]); setCloudFavoriteIds(library.cloudFavoriteIds ?? {}); setCloudPlaylistSync(library.cloudPlaylistSync ?? {}); cloudPlaylistSyncRef.current = library.cloudPlaylistSync ?? {};
+    syncStateRef.current = { ...current, ...library, cloudFavoriteIds: library.cloudFavoriteIds ?? {}, cloudPlaylistSync: library.cloudPlaylistSync ?? {}, backendSettings: null };
+    setBackendSettings(null);
+    for (const [key, value] of Object.entries({ playlists: library.playlists, favorites: library.favorites, "listening-history": library.listeningHistory, "cloud-playlists": [], "cloud-favorites": [], "cloud-favorite-ids": library.cloudFavoriteIds ?? {}, "cloud-playlist-sync": library.cloudPlaylistSync ?? {} })) saveStoredData(key, JSON.stringify(value));
+  }
+  function queueLibraryChange(change: LibraryMutation) { return queueLibraryChanges([change]); }
+  async function queueLibraryChanges(changes: LibraryMutation[]) {
+    const userId = accountSessionRef.current;
+    const settings = syncStateRef.current.backendSettings;
+    if (!userId || !settings?.cloud_sync_enabled || !settings.playlist_sync_enabled) return;
+    accountPullVersion.current += 1;
+    for (const change of changes) libraryOutbox.enqueue(userId, change);
+    setSyncQueueVersion((value) => value + 1);
+    if (libraryOutbox.rejected(userId).length) setBackendSyncError("Some changes need your attention. Open Sync issues to review them.");
+    const token = apiToken();
+    try {
+      await libraryOutbox.flush(userId, (path, options) => backendRequest(path, { ...options, token }), () => accountSessionRef.current === userId && apiToken() === token && Boolean(syncStateRef.current.backendSettings?.cloud_sync_enabled && syncStateRef.current.backendSettings.playlist_sync_enabled));
+      if (accountSessionRef.current === userId && apiToken() === token) {
+        const user = savedBackendUser();
+        if (user?.id === userId) await latestAccountSync.current(user, settings);
+      }
+    } catch { setBackendSyncError("Saved changes are waiting to sync."); showToast("Saved on this device. We’ll retry syncing when you’re connected."); }
+    finally { setSyncQueueVersion((value) => value + 1); }
+  }
+  function retrySyncIssue(id: string, change: LibraryMutation) {
+    const userId = accountSessionRef.current;
+    if (!userId) return;
+    const requeued = libraryOutbox.retry(userId, id, change);
+    setSyncQueueVersion((value) => value + 1);
+    if (requeued) void queueLibraryChanges([]);
+  }
+  function dismissSyncIssue(id: string) {
+    const userId = accountSessionRef.current;
+    if (!userId) return;
+    libraryOutbox.dismiss(userId, id);
+    setSyncQueueVersion((value) => value + 1);
+  }
+  function describeSyncIssue(change: LibraryMutation) {
+    switch (change.kind) {
+      case "favorite": return `${change.saved ? "Save" : "Remove"} favorite — ${change.song.title} by ${change.song.artist}`;
+      case "playlist-save": return `Rename playlist to “${change.name}”`;
+      case "playlist-delete": return "Delete playlist";
+      case "song-add": return `Add “${change.song.title}” by ${change.song.artist} to playlist`;
+      case "song-delete": return `Remove “${change.song.title}” by ${change.song.artist} from playlist`;
+    }
+  }
+  async function flushListeningEvents(strict = false) {
+    const userId = accountSessionRef.current;
+    const settings = syncStateRef.current.backendSettings;
+    if (listeningFlushInFlight.current) { if (strict) throw new Error("Listening history is still syncing. Please try again shortly."); return; }
+    if (!userId || !settings?.listening_history_enabled || !settings.analytics_sync_enabled) return;
+    if (!apiToken()) { if (strict) throw new Error("Unlock your account to sync listening history."); return; }
+    const key = `account-${userId}-listening-outbox`;
+    const token = apiToken();
+    listeningFlushInFlight.current = true;
+    try {
+      while (accountSessionRef.current === userId && apiToken() === token && syncStateRef.current.backendSettings?.listening_history_enabled && syncStateRef.current.backendSettings.analytics_sync_enabled) {
+        const native = isTauri() ? await api.listeningPending(userId) : [];
+        const nativeEvents: ListeningEvent[] = native.filter((event) => event.ownerId === userId).map((event) => ({
+          id: event.id, title: event.title, artist: event.artist, started_at: new Date(event.startedAtMs).toISOString(), ended_at: new Date(event.endedAtMs).toISOString(),
+          listened_ms: event.listenedMs, duration_ms: event.durationMs, completed: event.listenedMs >= event.durationMs * .9, skipped: event.listenedMs < Math.min(30000, event.durationMs * .5), repeated: event.repeated,
+          playback_source: event.playbackSource, timezone: event.timezone, device_id: event.deviceId, playlist_id: event.playlistId,
+        }));
+        const batch = [...nativeEvents, ...stored<ListeningEvent[]>(key, [])].slice(0, 100);
+        if (!batch.length) break;
+        await flushStoredData();
+        const response = await backendRequest<{ data: { acknowledged_ids?: string[]; rejected?: { id: string }[]; received: number } }>("/listening/events/batch", { method: "POST", token, body: { events: batch } });
+        const acknowledged = [...(response.data.acknowledged_ids ?? (response.data.received === batch.length ? batch.map((event) => event.id) : [])), ...(response.data.rejected ?? []).map((event) => event.id)];
+        if (!acknowledged.length) break;
+        saveStoredData(key, JSON.stringify(acknowledgeEvents(stored<ListeningEvent[]>(key, []), acknowledged)));
+        await flushStoredData();
+        if (isTauri()) await api.listeningAcknowledge(userId, acknowledged.filter((id) => native.some((event) => event.id === id)));
+      }
+    } catch (error) {
+      if (strict) throw error;
+      setBackendSyncError("Listening history has saved changes waiting to sync.");
+    }
+    finally { listeningFlushInFlight.current = false; }
+  }
+  async function completeBackendSignIn(code: string, flowId: string | null) {
+    if (oauthCodesHandled.current.has(code)) return;
+    oauthCodesHandled.current.add(code);
+    let verifier: string | null;
+    try { verifier = takePkceVerifier(flowId); }
+    catch {
+      const message = "Your sign-in session could not be opened securely. Please try again.";
+      setBackendAuthError(message); setBackendAuthBusy(false); showToast(message);
+      return;
+    }
+    if (!verifier) {
+      const message = "This sign-in expired. Start again from your profile menu.";
+      setBackendAuthError(message);
+      setBackendAuthBusy(false);
+      showToast(message);
+      return;
+    }
+    setBackendAuthError("");
+    setBackendAuthBusy(true);
+    try {
+      const user = await exchangeGoogleCode(code, verifier, deviceNameAndPlatform().name);
+      await finishPkceFlow(flowId);
+      activateAccountLibrary(user);
+      setBackendUser(user);
+      setBackendLastSyncedAt(stored(`backend-last-synced-${user.id}`, null));
+      setBackendAuthError("");
+      const [settings] = await Promise.all([
+        backend.settings(),
+        backend.registerDevice(deviceNameAndPlatform()),
+      ]);
+      setBackendSettings(settings);
+        syncStateRef.current.backendSettings = settings;
+      saveStoredData("backend-settings", JSON.stringify(settings));
+        saveStoredData(`backend-settings-${user.id}`, JSON.stringify(settings));
+      const aligned = await alignBackendTimezone(user, settings);
+      await syncBackendLibrary(user, aligned);
+      void flushListeningEvents();
+      showToast(`Signed in as ${user.name}.`);
+    } catch (error) {
+      const message = googleSignInExchangeError(error);
+      setBackendAuthError(message);
+      showToast(message);
+    } finally {
+      setBackendAuthBusy(false);
+    }
+  }
+  async function syncBackendLibrary(user: BackendUser, settings: BackendSettings, localTracks: Track[] = syncStateRef.current.tracks) {
+    const token = apiToken();
+    const active = () => accountSessionRef.current === user.id && apiToken() === token;
+    if (!active()) return;
+    if (settings.cloud_sync_enabled && settings.playlist_sync_enabled) {
+    const local = syncStateRef.current;
+    const localPlaylistsForMerge = stored<{ playlists: Playlist[]; favorites: number[] } | null>("account-library-guest", null);
+    const marker = `backend-initial-sync-${user.id}`;
+    if (!stored(marker, false)) {
+      const pendingKey = `backend-guest-merge-${user.id}`;
+      let mutations = stored<Record<string, unknown>[] | null>(pendingKey, null);
+      if (!mutations) {
+        const localPlaylists = (localPlaylistsForMerge?.playlists ?? local.playlists).filter((playlist) => playlist.name.trim().toLocaleLowerCase() !== "youtube");
+        const mergeFavorites = localPlaylistsForMerge?.favorites ?? local.favorites;
+        const hasLocalData = localPlaylists.length > 0 || mergeFavorites.length > 0;
+        const merge = hasLocalData && window.confirm(`Sync this device’s ${localPlaylists.length} playlists and ${mergeFavorites.length} favorite songs to ${user.name}’s account?`);
+        if (merge) {
+          mutations = [];
+          for (const playlist of localPlaylists) {
+            const playlistId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(playlist.id) ? playlist.id : crypto.randomUUID();
+            mutations.push({ mutation_id: crypto.randomUUID(), entity_type: "playlist", entity_id: playlistId, operation: "upsert", base_revision: 0, payload: { name: playlist.name } });
+            playlist.trackIds.forEach((trackId, position) => {
+              const track = localTracks.find((item) => item.id === trackId);
+              if (!track || !isKnownArtist(track.artist)) return;
+              mutations!.push({ mutation_id: crypto.randomUUID(), entity_type: "playlist_song", entity_id: crypto.randomUUID(), operation: "upsert", base_revision: 0, payload: { playlist_id: playlistId, title: track.title, artist: track.artist, position } });
+            });
+          }
+          for (const trackId of mergeFavorites) {
+            const track = localTracks.find((item) => item.id === trackId);
+            if (track && isKnownArtist(track.artist)) mutations.push({ mutation_id: crypto.randomUUID(), entity_type: "favorite", entity_id: crypto.randomUUID(), operation: "upsert", base_revision: 0, payload: { title: track.title, artist: track.artist } });
+          }
+          saveStoredData(pendingKey, JSON.stringify(mutations));
+        } else {
+          mutations = [];
+        }
+      }
+      if (mutations.length && apiToken()) {
+        for (let offset = 0; offset < mutations.length; offset += 100) {
+          if (!active()) return;
+          const result = await backendRequest<{ data: { sync: { results: { status: string }[] } } }>("/sync/merge-guest", { method: "POST", token, body: { confirmed: true, mutations: mutations.slice(offset, offset + 100) } });
+          if (result.data.sync.results.some((item) => item.status === "conflict")) throw new Error("Some device playlists changed in the cloud. Sync again after reviewing your library.");
+        }
+      }
+      saveStoredData(pendingKey, "null");
+      saveStoredData(marker, JSON.stringify(true));
+    }
+
+    const libraryActive = () => active() && Boolean(syncStateRef.current.backendSettings?.cloud_sync_enabled && syncStateRef.current.backendSettings.playlist_sync_enabled);
+    await libraryOutbox.flush(user.id, (path, options) => backendRequest(path, { ...options, token }), libraryActive);
+    if (!libraryActive()) return;
+    const pullVersion = ++accountPullVersion.current;
+    const [playlistResponse, favoriteResponse] = await Promise.all([
+      backendRequest<{ data: CloudPlaylist[] }>("/playlists", { token }),
+      backendRequest<{ data: Awaited<ReturnType<typeof backend.favorites>> }>("/favorites", { token }),
+    ]);
+    if (!libraryActive() || pullVersion !== accountPullVersion.current || libraryOutbox.pending(user.id).length) return;
+    const remotePlaylists = playlistResponse.data;
+    const remoteFavorites = favoriteResponse.data;
+    const latest = syncStateRef.current;
+    const reconciled = reconcileLibrary(localTracks, latest.playlists, latest.favorites, { playlists: latest.cloudPlaylistSync, favorites: latest.cloudFavoriteIds }, remotePlaylists, remoteFavorites);
+    const byIdentity = new Map(localTracks.map((track) => [songIdentity(track), track.id]));
+    const nextFavoriteIds: Record<string, string> = {};
+    for (const song of remoteFavorites) { const id = byIdentity.get(songIdentity(song)); if (id !== undefined) nextFavoriteIds[id] = song.id; }
+    const nextCloudPlaylistSync: typeof cloudPlaylistSync = {};
+    for (const playlist of remotePlaylists) {
+      const entries: Record<string, string> = {};
+      for (const song of playlist.songs) { const id = byIdentity.get(songIdentity(song)); if (id !== undefined) entries[id] = song.id; }
+      nextCloudPlaylistSync[playlist.id] = { revision: playlist.revision, entries };
+    }
+    setCloudPlaylists(remotePlaylists); setCloudFavorites(remoteFavorites); setCloudFavoriteIds(nextFavoriteIds);
+    setFavorites(reconciled.favorites); setPlaylists(reconciled.playlists); setCloudPlaylistSync(nextCloudPlaylistSync);
+    cloudPlaylistSyncRef.current = nextCloudPlaylistSync;
+    syncStateRef.current = { ...latest, ...reconciled, cloudFavoriteIds: nextFavoriteIds, cloudPlaylistSync: nextCloudPlaylistSync };
+    for (const [key, value] of Object.entries({ "cloud-playlists": remotePlaylists, "cloud-favorites": remoteFavorites, "cloud-favorite-ids": nextFavoriteIds, "cloud-playlist-sync": nextCloudPlaylistSync })) saveStoredData(key, JSON.stringify(value));
+    }
+    else {
+      setCloudPlaylists([]);
+      setCloudFavorites([]);
+      saveStoredData("cloud-playlists", "[]");
+      saveStoredData("cloud-favorites", "[]");
+    }
+    if (settings.listening_history_enabled) {
+      try {
+        const identity = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+        // Index the library once. Scanning every track per event re-normalized both sides on each
+        // comparison, which pinned the main thread for seconds on large libraries. First match wins,
+        // matching the scan this replaces.
+        const trackByIdentity = new Map<string, Track>();
+        for (const track of localTracks) {
+          const key = `${identity(track.title)}\0${identity(track.artist)}`;
+          if (!trackByIdentity.has(key)) trackByIdentity.set(key, track);
+        }
+        const historyByTrack = new Map<number, ListeningRecord>();
+        let cursor: string | null = null;
+        let signature: string | null = null;
+        for (let pageNumber = 0; pageNumber < 20; pageNumber += 1) {
+          const page: { data: import("../lib/backend").RemoteListeningEvent[]; next_cursor: string | null } = await backendRequest(`/listening/history${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { token });
+          if (!active()) return;
+          if (pageNumber === 0) {
+            // Newest event unchanged and the same library to match against, so re-walking every page
+            // would merge the identical result. Only committed after a full walk succeeds.
+            signature = `${page.data[0]?.started_at ?? ""}\0${localTracks.length}`;
+            if (signature === historyPullSignature.current) break;
+          }
+          for (const event of page.data) {
+            const track = trackByIdentity.get(`${identity(event.title)}\0${identity(event.artist)}`);
+            if (!track) continue;
+            const time = new Date(event.started_at).getTime();
+            const existing = historyByTrack.get(track.id);
+            historyByTrack.set(track.id, {
+              trackId: track.id,
+              lastPlayedAt: Math.max(existing?.lastPlayedAt ?? 0, time),
+              playCount: (existing?.playCount ?? 0) + 1,
+              positionMs: time >= (existing?.lastPlayedAt ?? 0) ? event.listened_ms : existing?.positionMs ?? 0,
+              durationMs: event.duration_ms,
+            });
+          }
+          if (!page.next_cursor || !page.data.length || page.next_cursor === cursor) break;
+          cursor = page.next_cursor;
+        }
+        historyPullSignature.current = signature;
+        if (historyByTrack.size) {
+          setListeningHistory((current) => {
+            const merged = new Map(current.map((entry) => [entry.trackId, entry]));
+            for (const [trackId, remote] of historyByTrack) {
+              const local = merged.get(trackId);
+              merged.set(trackId, {
+                ...remote,
+                playCount: Math.max(remote.playCount, local?.playCount ?? 0),
+                lastPlayedAt: Math.max(remote.lastPlayedAt, local?.lastPlayedAt ?? 0),
+                positionMs: local?.lastPlayedAt && local.lastPlayedAt > remote.lastPlayedAt ? local.positionMs : remote.positionMs,
+              });
+            }
+            return [...merged.values()].sort((a, b) => b.lastPlayedAt - a.lastPlayedAt).slice(0, 500);
+          });
+        }
+      } catch { throw new Error("Cloud listening history could not be refreshed. Your local history is safe; try syncing again."); }
+    }
+    if (!active()) return;
+  }
+  const latestAccountSync = useRef(syncBackendLibrary);
+  latestAccountSync.current = syncBackendLibrary;
+  useEffect(() => {
+    if (!backendUser || !backendSettings || (!backendSettings.cloud_sync_enabled && !backendSettings.listening_history_enabled)) return;
+    void flushListeningEvents();
+    let active = true;
+    const syncWhenAvailable = () => {
+      if (!active || !navigator.onLine || document.visibilityState !== "visible" || backendSyncInFlight.current) return;
+      backendSyncInFlight.current = true;
+      void latestAccountSync.current(backendUser, backendSettings)
+        .then(async () => {
+          await flushListeningEvents(true);
+          if (accountSessionRef.current === backendUser.id && !libraryOutbox.pending(backendUser.id).length && !libraryOutbox.rejected(backendUser.id).length) markBackendSynced(backendUser.id);
+        })
+        .catch(() => { setBackendSyncError("Some changes are waiting to sync. Please try again."); })
+        .finally(() => {
+          backendSyncInFlight.current = false;
+          if (active) void flushListeningEvents();
+        });
+    };
+    const timer = window.setInterval(syncWhenAvailable, 60_000);
+    window.addEventListener("online", syncWhenAvailable);
+    document.addEventListener("visibilitychange", syncWhenAvailable);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("online", syncWhenAvailable);
+      document.removeEventListener("visibilitychange", syncWhenAvailable);
+    };
+  }, [backendUser?.id, backendSettings?.cloud_sync_enabled, backendSettings?.playlist_sync_enabled, backendSettings?.listening_history_enabled, backendSettings?.analytics_sync_enabled]);
+  async function createCloudPlaylist(playlist: Playlist, discovery?: { trackId: number; metadata: { url?: string; artwork?: string; spotify_url?: string } }) {
+    const changes: LibraryMutation[] = [{ kind: "playlist-save", playlistId: playlist.id, name: playlist.name, create: true }];
+    for (const [position, trackId] of playlist.trackIds.entries()) {
+      const track = syncStateRef.current.tracks.find((item) => item.id === trackId);
+      if (!track || !isKnownArtist(track.artist)) continue;
+      const metadata = discovery?.trackId === trackId ? discovery.metadata : undefined;
+      changes.push({ kind: "song-add", playlistId: playlist.id, entryId: crypto.randomUUID(), position, song: { title: track.title, artist: track.artist, ...(metadata ? { source_url: metadata.url, image_url: metadata.artwork, spotify_url: metadata.spotify_url } : {}) } });
+    }
+    await queueLibraryChanges(changes);
+  }
+  async function addCloudPlaylistTrack(playlist: Playlist, track: Track, position: number, discovery?: { url?: string; artwork?: string; spotify_url?: string }) {
+    if (!isKnownArtist(track.artist)) return;
+    await queueLibraryChange({ kind: "song-add", playlistId: playlist.id, entryId: crypto.randomUUID(), position, song: { title: track.title, artist: track.artist, ...(discovery ? { source_url: discovery.url, image_url: discovery.artwork, spotify_url: discovery.spotify_url } : {}) } });
+  }
+  async function removeCloudPlaylistTrack(playlist: Playlist, track: Track) {
+    await queueLibraryChange({ kind: "song-delete", playlistId: playlist.id, song: { title: track.title, artist: track.artist } });
+  }
+  async function signOutOfBackend() {
+    setBackendAuthBusy(true);
+    activateAccountLibrary(null);
+    try {
+      await backend.logout();
+    } catch {
+      // Clear the local session even when the device is offline.
+    }
+    await clearBackendSession().catch(() => showToast("Couldn’t remove the saved session. Unlock your system keyring and try again."));
+    setBackendUser(null);
+    setBackendSettings(null);
+    setBackendLastSyncedAt(null);
+    setCloudFavoriteIds({});
+    saveStoredData("cloud-favorite-ids", "{}");
+    setCloudFavorites([]);
+    setCloudPlaylists([]);
+    saveStoredData("cloud-favorites", "[]");
+    saveStoredData("cloud-playlists", "[]");
+    cloudPlaylistSyncRef.current = {};
+    setCloudPlaylistSync({});
+    saveStoredData("cloud-playlist-sync", "{}");
+    saveStoredData("backend-settings", "null");
+    setBackendAuthBusy(false);
+    showToast("Signed out of MichoPlay.");
+  }
+  async function updateBackendSettings(changes: Partial<BackendSettings>) {
+    if (!backendUser) {
+      signInToBackend();
+      return;
+    }
+    setBackendAuthBusy(true);
+    try {
+      const settings = await backend.updateSettings(changes);
+      setBackendSettings(settings);
+        syncStateRef.current.backendSettings = settings;
+      saveStoredData("backend-settings", JSON.stringify(settings));
+        saveStoredData(`backend-settings-${backendUser.id}`, JSON.stringify(settings));
+      if (changes.listening_history_enabled === false || changes.analytics_sync_enabled === false) {
+        saveStoredData(`account-${backendUser.id}-listening-outbox`, "[]");
+      }
+      if (settings.cloud_sync_enabled && settings.playlist_sync_enabled) await syncBackendLibrary(backendUser, settings);
+      else {
+        setCloudFavorites([]);
+        setCloudPlaylists([]);
+        saveStoredData("cloud-favorites", "[]");
+        saveStoredData("cloud-playlists", "[]");
+      }
+      if (settings.listening_history_enabled && settings.analytics_sync_enabled) void flushListeningEvents();
+      showToast("Account settings saved.");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not save account settings.");
+    } finally {
+      setBackendAuthBusy(false);
+    }
   }
   async function shareMichoPlay() {
     const title = "MichoPlay";
@@ -3423,7 +4687,7 @@ export default function App() {
     }
     try {
       await navigator.clipboard.writeText(text + "\n\n" + michoplayWebsiteUrl);
-      setMessage("MichoPlay website copied to the clipboard.");
+      showToast("MichoPlay website copied to the clipboard.");
     } catch {
       setMessage(
         "Copy this message to share MichoPlay: " +
@@ -3431,6 +4695,61 @@ export default function App() {
           " " +
           michoplayWebsiteUrl,
       );
+    }
+  }
+  async function handOffShareLink(title: string, text: string, url: string) {
+    if (isAndroid && isTauri()) {
+      try {
+        await api.shareText(title, text, url);
+        return;
+      } catch {
+        // Fall through to the web share or clipboard path if the Android share sheet is unavailable.
+      }
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, text, url });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
+    await navigator.clipboard.writeText(`${text}\n\n${url}`);
+    showToast("Share link copied to the clipboard.");
+  }
+  async function shareSong(track: Track) {
+    setMenu(null);
+    if (!isKnownArtist(track.artist)) {
+      showToast("Add a valid artist before sharing this song.");
+      return;
+    }
+    try {
+      const url = await shareLinks.song(track);
+      await handOffShareLink(track.title, `Listen to ${track.title} by ${track.artist} on MichoPlay.`, url);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not share this song.");
+    }
+  }
+  async function sharePlaylist(playlist: Playlist) {
+    setPlaylistActionsOpen(false);
+    const songs = playlist.trackIds.flatMap((id) => {
+      const track = trackMap.get(id);
+      return track && !hiddenTrackSet.has(id) && isKnownArtist(track.artist) ? [{ title: track.title, artist: track.artist }] : [];
+    });
+    const excludedUnknownArtists = playlist.trackIds.filter((id) => {
+      const track = trackMap.get(id);
+      return track && !hiddenTrackSet.has(id) && !isKnownArtist(track.artist);
+    }).length;
+    if (!songs.length) {
+      showToast("This playlist has no songs with a known artist to share.");
+      return;
+    }
+    if (excludedUnknownArtists) showToast(`Skipped ${excludedUnknownArtists} ${excludedUnknownArtists === 1 ? "song" : "songs"} with unknown artists.`);
+    try {
+      const url = await shareLinks.playlist(playlist.name, songs);
+      await handOffShareLink(playlist.name, `Listen to the playlist ${playlist.name} on MichoPlay.`, url);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not share this playlist.");
     }
   }
   function openAboutUrl(url: string) {
@@ -3455,13 +4774,14 @@ export default function App() {
   function savePlaylist() {
     const name = playlistName.trim();
     if (!name || !dialog) return;
-    if (dialog.playlist)
+    if (dialog.playlist) {
       setPlaylists((prior) =>
         prior.map((item) =>
           item.id === dialog.playlist!.id ? { ...item, name } : item,
         ),
       );
-    else {
+      void queueLibraryChange({ kind: "playlist-save", playlistId: dialog.playlist.id, name, create: false });
+    } else {
       const playlist: Playlist = {
         id: crypto.randomUUID(),
         name,
@@ -3470,6 +4790,8 @@ export default function App() {
           : [...new Set(dialog.tracks?.map((track) => track.id) ?? [])],
       };
       setPlaylists((prior) => [...prior, playlist]);
+      void createCloudPlaylist(playlist);
+      rememberPlaylistUse(playlist.id);
       if (!dialog.target) {
         navigate({
           section: "Playlists",
@@ -3479,7 +4801,8 @@ export default function App() {
     }
     setDialog(null);
   }
-  function addToPlaylist(playlist: Playlist, track: Track) {
+  function addToPlaylist(playlist: Playlist, track: Track, discovery?: { url?: string; artwork?: string; spotify_url?: string }) {
+    const isNewTrack = !playlist.trackIds.includes(track.id);
     setPlaylists((prior) =>
       prior.map((item) =>
         item.id === playlist.id && !item.trackIds.includes(track.id)
@@ -3487,9 +4810,39 @@ export default function App() {
           : item,
       ),
     );
+    if (isNewTrack) void addCloudPlaylistTrack(playlist, track, playlist.trackIds.length, discovery);
+    rememberPlaylistUse(playlist.id);
     setMenu(null);
-    setMessage(`Added to ${playlist.name}.`);
+    setPlaylistPicker(null);
+    setPlaylistSubmenu(false);
+    setPlaylistSearch("");
+    showToast(
+      isNewTrack
+        ? `Added to ${playlist.name}.`
+        : `“${track.title}” is already in ${playlist.name}.`,
+    );
   }
+  function rememberPlaylistUse(playlistId: string) {
+    setPlaylistUsage((prior) => {
+      const next = { ...prior, [playlistId]: Date.now() };
+      saveStoredData("playlist-usage", JSON.stringify(next));
+      return next;
+    });
+  }
+  /** The playlists you add to most recently are the ones you reach for again. */
+  const matchingPlaylists = useMemo(() => {
+    const term = playlistSearch.trim().toLocaleLowerCase();
+    return [...playlists]
+      .sort(
+        (left, right) =>
+          (playlistUsage[right.id] ?? 0) - (playlistUsage[left.id] ?? 0) ||
+          left.name.localeCompare(right.name, undefined, {
+            numeric: true,
+            sensitivity: "base",
+          }),
+      )
+      .filter((item) => !term || item.name.toLocaleLowerCase().includes(term));
+  }, [playlists, playlistUsage, playlistSearch]);
   function openDetail(
     section: Section,
     kind: Detail["kind"],
@@ -3512,10 +4865,9 @@ export default function App() {
   function chooseSearchResult(result: GlobalSearchResult) {
     rememberSearch(search || result.title);
     if (result.trackId !== undefined) {
-      if (isAndroid) setSearch("");
-      setSearchOpen(!isAndroid);
-      if (result.trackId === player.currentTrackId) void run(api.toggle);
-      else void run(() => api.play(result.trackId!));
+      setSearchOpen(true);
+      if (result.trackId === player.currentTrackId && playbackSource === sourceId("search")) void run(api.toggle);
+      else void run(() => startSource([result.trackId!], result.trackId!, sourceId("search")));
     } else if (result.page) {
         navigate(result.page);
     }
@@ -3536,18 +4888,24 @@ export default function App() {
       ),
     [listeningHistory],
   );
-  const rows = (items: Track[], emptyTitle = "No songs here") => (
+  const rows = (_items: Track[], emptyTitle = "No songs here") => (
     <TrackRows
-      items={items}
-      player={player}
+      items={mergedVisibleTracks}
+      player={collectionPlayer}
       favorites={favoriteSet}
       compact={compact}
       rowHeight={isAndroid ? 64 : undefined}
       playCounts={playCounts}
       showPlayCount={page.section === "Recently Played"}
-      onPlay={(track) => playCollection(track, items)}
+      onPlay={(track) => { if (track.id > 0) playCollection(track, sortedVisibleTracks); }}
       onFavorite={toggleFavorite}
       onMenu={openTrackMenu}
+      cloudSongs={cloudSongsByTrackId}
+      downloads={youtubeDownloads}
+      cloudDownloadBusy={sharedDownloadBusy}
+      cloudDownloadPending={pendingCloudDownload}
+      onDownloadCloudSong={(song) => void downloadSharedSong(song)}
+      onCloudDownloadControl={(id, action) => { void controlYoutubeDownload(id, action); }}
       emptyTitle={
         scanning
           ? "Scanning music…"
@@ -3590,7 +4948,7 @@ export default function App() {
       }
     />
   );
-  const globalSearchContent = search.trim() ? (
+  const globalSearchContent = !searchOpen || isAndroid ? null : search.trim() ? (
     <>
       {!isAndroid &&
         isTauri() &&
@@ -3713,13 +5071,9 @@ export default function App() {
                   key={`${result.type}-${result.title}-${result.subtitle}`}
                   result={result}
                   onClick={() => chooseSearchResult(result)}
-                  onMenu={
-                    result.type === "Song"
-                      ? (event) => openSearchResultMenu(result, event)
-                      : undefined
-                  }
+                  onMenu={result.type === "Song" ? (event) => openSearchResultMenu(result, event) : undefined}
                   isPlaying={
-                    result.trackId === player.currentTrackId && player.isPlaying
+                    playbackSource === sourceId("search") && result.trackId === player.currentTrackId && player.isPlaying
                   }
                   showPlayHover={false}
                 />
@@ -3727,12 +5081,7 @@ export default function App() {
             </section>
           ) : null;
         })
-      ) : (
-        <div className="global-search-empty">
-          <strong>No matches in your library for “{search}”</strong>
-          <span>Try a song, artist, album, folder, or playlist name.</span>
-        </div>
-      )}
+      ) : null}
     </>
   ) : recentSearchResults.length ? (
     <section className="global-search-group">
@@ -3810,7 +5159,9 @@ export default function App() {
   return (
     <main
       ref={appFrameRef}
-      className={`app-frame ${compact ? "compact" : ""} ${isAndroid ? "android-app" : "desktop-app"}`}
+      className={`app-frame ${compact ? "compact" : ""} ${
+        isAndroid ? "android-app" : "desktop-app"
+      } ${isAndroid && mobilePlayerOpen ? "mobile-player-open" : ""}`}
       style={
         {
           "--sidebar-width": `${sidebarWidth}px`,
@@ -3834,33 +5185,6 @@ export default function App() {
           </linearGradient>
         </defs>
       </svg>
-      {startupLoading && (
-        <div
-          className="startup-loading"
-          role="status"
-          aria-live="polite"
-          aria-label="Loading MichoPlay"
-        >
-          <div className="startup-loading-card">
-            <span className="startup-loading-mark">
-              <AudioLines size={24} />
-            </span>
-            <div className="startup-loading-copy">
-              <strong>Loading MichoPlay</strong>
-              <span>{scanProgress?.phase ?? startupPhase}</span>
-              {scanProgress?.total ? (
-                <small>
-                  {scanProgress.processed.toLocaleString()} of{" "}
-                  {scanProgress.total.toLocaleString()} audio files
-                </small>
-              ) : (
-                <small>Preparing your library…</small>
-              )}
-            </div>
-            <span className="startup-loading-spinner" aria-hidden="true" />
-          </div>
-        </div>
-      )}
       {!isAndroid && (
         <input
           ref={importInput}
@@ -3943,6 +5267,11 @@ export default function App() {
                 </button>
               )}
               {label === "Favorites" && (
+                <button className={`nav-item ${page.section === "Discover" ? "active" : ""}`}
+                  aria-label="Discover" title="Discover" aria-current={page.section === "Discover" ? "page" : undefined}
+                  onClick={openDiscoverPage}><Compass size={18} /><span>Discover</span></button>
+              )}
+              {label === "Favorites" && (
                 <button
                   className={`nav-item ${page.section === "Spotify" ? "active" : ""}`}
                   aria-label="Spotify"
@@ -3999,15 +5328,15 @@ export default function App() {
           </label>
           <button
             className="library-sort"
-            aria-label={`Sort ${sidebarLibrarySort === "recent" ? "recently added" : "alphabetically"}; click to change`}
+            aria-label={`Sort ${sidebarLibrarySort === "frequent" ? "frequently played" : "alphabetically"}; click to change`}
             title="Change sort order"
             onClick={() =>
               setSidebarLibrarySort((value) =>
-                value === "recent" ? "az" : "recent",
+                value === "frequent" ? "az" : "frequent",
               )
             }
           >
-            <span>{sidebarLibrarySort === "recent" ? "Recents" : "A–Z"}</span>
+            <span>{sidebarLibrarySort === "frequent" ? "Frequently played" : "A–Z"}</span>
             <List size={16} />
           </button>
         </div>
@@ -4047,8 +5376,8 @@ export default function App() {
                   <small className="library-item-meta">
                     <ListMusic size={12} />
                     <span className="library-item-count">
-                      {playlist.trackIds.length}{" "}
-                      {playlist.trackIds.length === 1 ? "song" : "songs"}
+                      {playlistSongCount(playlist)}{" "}
+                      {playlistSongCount(playlist) === 1 ? "song" : "songs"}
                     </span>
                   </small>
                 </span>
@@ -4075,7 +5404,7 @@ export default function App() {
         {isAndroid &&
           !mobilePlayerOpen &&
           page.section !== "Settings" &&
-          !(page.section === "Spotify" && mobileTab === "home") &&
+          !(["Spotify", "Discover"].includes(page.section) && mobileTab === "home") &&
           !(listPage && (mobileTab === "home" || mobileTab === "youtube")) && (
             <header className="mobile-header">
               <div className="mobile-header-title">
@@ -4151,15 +5480,28 @@ export default function App() {
                     <Search size={24} />
                   </button>
                 )}
-                <button
-                  className="mobile-icon-button"
-                  aria-label="Settings"
-                  onClick={() => {
-                    navigate({ section: "Settings" });
-                  }}
-                >
-                  <Settings2 size={20} />
-                </button>
+                <ProfileMenu
+                  onSettings={() => navigate({ section: "Settings" })}
+                  onRecents={() => navigate({ section: "Home" })}
+                  supportUrl={michoplayGithubUrl}
+                  user={backendUser}
+                  settings={backendSettings}
+                  authBusy={backendAuthBusy}
+                  dashboardBusy={dashboardOpening !== null}
+                  authError={backendAuthError}
+                  lastSyncedAt={backendLastSyncedAt}
+                  syncError={backendSyncError}
+                  syncIssueCount={backendUser ? libraryOutbox.rejected(backendUser.id).length : 0}
+                  onReviewSyncIssues={() => setSyncIssuesOpen(true)}
+                  syncBusy={backendSyncBusy}
+                  mobile
+                  onSignIn={signInToBackend}
+                  onAccountDashboard={() => void openAccountDashboard()}
+                  onSignOut={() => void signOutOfBackend()}
+                  onUpdateSettings={(settings) => void updateBackendSettings(settings)}
+                  onPrivateSessionChange={setPrivateSessionActive}
+                  onSyncNow={() => void syncBackendNow()}
+                />
               </div>
             </header>
           )}
@@ -4221,16 +5563,23 @@ export default function App() {
             <button
               className="icon-button"
               aria-label="Go back"
-              disabled={history.index === 0}
-              onClick={() => travel(-1)}
+              disabled={!sharedPreview && history.index === 0 && !(page.section === "Discover" && discoverNavigation.canGoBack)}
+              onClick={() => {
+                if (sharedPreview) { closeSharedPreview(); return; }
+                if (page.section === "Discover" && discoverBackRef.current?.()) return;
+                travel(-1);
+              }}
             >
               <ChevronLeft size={24} />
             </button>
             <button
               className="icon-button"
               aria-label="Go forward"
-              disabled={history.index === history.entries.length - 1}
-              onClick={() => travel(1)}
+              disabled={history.index === history.entries.length - 1 && !(page.section === "Discover" && discoverNavigation.canGoForward)}
+              onClick={() => {
+                if (page.section === "Discover" && discoverForwardRef.current?.()) return;
+                travel(1);
+              }}
             >
               <ChevronRight size={24} />
             </button>
@@ -4241,6 +5590,7 @@ export default function App() {
             content={globalSearchContent}
             onChange={setSearch}
             onOpenChange={setSearchOpen}
+            onBrowse={openDiscoverBrowse}
           />
           <button
             className={`topbar-downloads ${showPanel && panelView === "downloads" ? "active" : ""}`}
@@ -4261,6 +5611,27 @@ export default function App() {
           >
             <Settings2 size={18} />
           </button>
+          <ProfileMenu
+            onSettings={() => navigate({ section: "Settings" })}
+            onRecents={() => navigate({ section: "Home" })}
+            supportUrl={michoplayGithubUrl}
+            user={backendUser}
+            settings={backendSettings}
+            authBusy={backendAuthBusy}
+            dashboardBusy={dashboardOpening !== null}
+            authError={backendAuthError}
+            lastSyncedAt={backendLastSyncedAt}
+            syncError={backendSyncError}
+            syncIssueCount={backendUser ? libraryOutbox.rejected(backendUser.id).length : 0}
+            onReviewSyncIssues={() => setSyncIssuesOpen(true)}
+            syncBusy={backendSyncBusy}
+            onSignIn={signInToBackend}
+            onAccountDashboard={() => void openAccountDashboard()}
+            onSignOut={() => void signOutOfBackend()}
+            onUpdateSettings={(settings) => void updateBackendSettings(settings)}
+            onPrivateSessionChange={setPrivateSessionActive}
+            onSyncNow={() => void syncBackendNow()}
+          />
         </header>
         <div
           className={`work-area ${showPanel ? "with-panel" : "without-panel"}`}
@@ -4298,7 +5669,47 @@ export default function App() {
               aria-hidden={desktopLyricsOpen}
             >
               <>
-                {isAndroid && page.section === "Settings" ? (
+                {startupLoading && tracks.length === 0 && (
+                  <div className="startup-library-status" role="status" aria-live="polite">
+                    <span className="loading-indicator" aria-hidden="true" />
+                    <span>{scanPhase ?? startupPhase}</span>
+                  </div>
+                )}
+                {sharedPreview ? (
+                  <SharedLinkPreview
+                    state={sharedPreview}
+                    tracks={tracks}
+                    downloads={youtubeDownloads}
+                    busy={sharedDownloadBusy}
+                    currentTrackId={player.currentTrackId}
+                    isPlaying={player.isPlaying}
+                    isAndroid={isAndroid}
+                    favorites={favoriteSet}
+                    onBack={closeSharedPreview}
+                    onPlay={(track) => playCollection(track, [track])}
+                    onPlaySongs={(items) => { if (items[0]) playCollection(items[0], items); }}
+                    onFavorite={toggleFavorite}
+                    onMenu={openTrackMenu}
+                    onDownload={(item) => void downloadSharedSong(item)}
+                    onDownloadMissing={(title, items) => void downloadSharedPlaylist(title, items)}
+                  />
+                ) : page.section === "Replay" ? (
+                  <ReplayScreen
+                    tracks={availableTracks}
+                    currentTrackId={player.currentTrackId}
+                    onPlay={(id) => {
+                      const track = trackMap.get(id);
+                      if (track && !hiddenTrackSet.has(id)) playCollection(track, availableTracks);
+                      else setMessage("This song is no longer available in your library.");
+                    }}
+                    onPlayTop={(ids) => {
+                      const playable = ids.filter((id) => trackMap.has(id) && !hiddenTrackSet.has(id));
+                      if (playable.length) void run(() => startSource(playable, playable[0], sourceId("replay")));
+                      else setMessage("These songs are no longer available in your library.");
+                    }}
+                    onSongs={() => navigate({ section: "Songs" })}
+                  />
+                ) : isAndroid && page.section === "Settings" ? (
                   mobileAboutOpen ? (
                     <MobileAboutPage
                       version={appVersion}
@@ -4396,6 +5807,11 @@ export default function App() {
                     youtubeHasMore={globalYoutubeHasMore}
                     youtubeLoadingMore={globalYoutubeLoadingMore}
                     youtubeError={globalYoutubeError}
+                    onDiscover={openDiscoverSearch}
+                    onBrowseArtists={openDiscoverBrowse}
+                    onDiscoveryOpen={openDiscoveryTrack}
+                    libraryTracks={tracks}
+                    onPlayLibraryTrack={(track) => playCollection(track, tracks, sourceId("discover"))}
                     onYoutubeDownload={(result, query, source) =>
                       requestYoutubeDownload(result, query, source)
                     }
@@ -4411,11 +5827,14 @@ export default function App() {
                       setRecentSearches([]);
                       saveStoredData("recent-searches", "[]");
                     }}
-                    currentTrackId={player.currentTrackId}
-                    isPlaying={player.isPlaying}
+                    currentTrackId={playbackSource === sourceId("search") ? player.currentTrackId : null}
+                    isPlaying={playbackSource === sourceId("search") && player.isPlaying}
+                    listeningArtists={listeningArtists}
+                    artistSeeds={recommendationArtistSeeds}
                   />
                 ) : isAndroid && mobileTab === "library" ? (
                   <MobileLibraryScreen
+                    collectionUsage={collectionUsage}
                     favorites={favorites}
                     availableTracks={availableTracks}
                     playlists={playlists}
@@ -4432,7 +5851,7 @@ export default function App() {
                       openDetail("Playlists", "playlist", item);
                     }}
                   />
-                ) : page.section === "Spotify" ? null : page.section === "Settings" ? (
+                ) : page.section === "Spotify" || page.section === "Discover" ? null : page.section === "Settings" ? (
                   <SettingsPage
                     roots={roots}
                     player={player}
@@ -4549,7 +5968,7 @@ export default function App() {
                             {isYoutubePlaylist
                               ? "Download audio from YouTube by searching or pasting a link."
                               : listPage
-                                ? `${collectionTracks.length} ${collectionTracks.length === 1 ? "Song" : "Songs"} · ${headingTime(collectionDurationMs)}`
+                                ? `${collectionSongCount} ${collectionSongCount === 1 ? "Song" : "Songs"}${cloudOnlySongs.length ? " · includes cloud songs" : ` · ${headingTime(collectionDurationMs)}`}`
                                 : page.section === "Home"
                                   ? `${folders.length} music folders`
                                   : page.section === "Albums"
@@ -4836,8 +6255,10 @@ export default function App() {
                               disabled={!visibleTracks.length}
                               onClick={() => {
                                 if (collectionHasCurrent) void run(api.toggle);
-                                else if (sortedVisibleTracks[0])
-                                  playCollection(sortedVisibleTracks[0]);
+                                else {
+                                  const start = collectionStartTrack(sortedVisibleTracks, currentPageSource);
+                                  if (start) playCollection(start);
+                                }
                               }}
                             >
                               {collectionHasCurrent && player.isPlaying ? (
@@ -4847,13 +6268,25 @@ export default function App() {
                               )}
                             </button>
                             <button
-                              className={`round-button shuffle-control ${player.shuffle ? "active" : ""}`}
+                              className={`round-button shuffle-control ${collectionShuffleActive ? "active" : ""}`}
                               aria-label="Shuffle"
+                              aria-pressed={collectionShuffleActive}
                               disabled={!visibleTracks.length}
-                              onClick={() => void run(api.shuffle)}
+                              onClick={shuffleCollection}
                             >
                               <Shuffle size={18} />
                             </button>
+                            {selectedPlaylist && selectedPlaylist.name.trim().toLocaleLowerCase() !== "youtube" && (
+                              <button
+                                className="round-button playlist-download-control"
+                                aria-label={`Download cloud songs from ${selectedPlaylist.name}`}
+                                title="Download cloud songs"
+                                disabled={!(cloudPlaylistExtraCounts.get(selectedPlaylist.id) ?? 0) || Boolean(playlistDownloadBusy) || sharedDownloadBusy}
+                                onClick={() => void downloadPlaylist(selectedPlaylist)}
+                              >
+                                {playlistDownloadBusy === selectedPlaylist.id ? <LoaderCircle className="shared-page-spinner" size={19} /> : <Download size={19} />}
+                              </button>
+                            )}
                             {listPage && !isYoutubePlaylist && (
                               <button
                                 className="icon-button playlist-search-toggle"
@@ -5004,6 +6437,21 @@ export default function App() {
                                     </button>
                                     <button
                                       role="menuitem"
+                                      onClick={() => void sharePlaylist(selectedPlaylist)}
+                                    >
+                                      <Share2 size={15} />
+                                      Share playlist
+                                    </button>
+                                    <button
+                                      role="menuitem"
+                                      disabled={Boolean(playlistDownloadBusy) || sharedDownloadBusy || !(cloudPlaylistExtraCounts.get(selectedPlaylist.id) ?? 0)}
+                                      onClick={() => void downloadPlaylist(selectedPlaylist)}
+                                    >
+                                      <Download size={15} />
+                                      {playlistDownloadBusy === selectedPlaylist.id ? "Finding cloud downloads…" : "Download cloud songs"}
+                                    </button>
+                                    <button
+                                      role="menuitem"
                                       onClick={() => {
                                         setPlaylistActionsOpen(false);
                                         newPlaylist(
@@ -5083,12 +6531,15 @@ export default function App() {
                         availableTracks={availableTracks}
                         folders={folders}
                         isScanning={scanning}
-                        favoriteCount={favorites.length}
+                        favoriteCount={favorites.length + cloudFavoriteOnlySongs.length}
                         navigate={(section) => {
                           navigate({ section });
                         }}
+                        openReplayPage={() => navigate({ section: "Replay" })}
+                        currentTrackId={player.currentTrackId}
                         openYoutube={openYoutubePage}
                         openSpotify={openSpotifyPage}
+                        openDiscover={openDiscoverSearch}
                         openFavorites={() => navigate({ section: "Favorites" })}
                         chooseLibrarySource={chooseLibrarySource}
                         openFolder={(item) =>
@@ -5105,12 +6556,14 @@ export default function App() {
                       <CollectionGrid
                         collections={albums}
                         kind="album"
+                        isCurrentCollection={(item) => isCollectionCurrent(item, "album")}
                         onOpen={(item) => openDetail("Albums", "album", item)}
                       />
                     ) : page.section === "Artists" ? (
                       <CollectionGrid
                         collections={artists}
                         kind="artist"
+                        isCurrentCollection={(item) => isCollectionCurrent(item, "artist")}
                         onOpen={(item) => openDetail("Artists", "artist", item)}
                       />
                     ) : page.section === "Folders" ? (
@@ -5153,9 +6606,8 @@ export default function App() {
                           collections={visibleFolders}
                           kind="folder"
                           onOpen={(item) => openDetail("Home", "folder", item)}
-                          onPlay={playCardCollection}
-                          isCurrentCollection={isCollectionCurrent}
-                          playingId={player.currentTrackId}
+                          onPlay={(item) => playCardCollection(item, "folder")}
+                          isCurrentCollection={(item) => isCollectionCurrent(item, "folder")}
                           isPlaying={player.isPlaying}
                         />
                         {!folders.length && (
@@ -5186,7 +6638,9 @@ export default function App() {
                           </button>
                         </div>
                         <CollectionGrid
-                          collections={playlists.map((item) => ({
+                          collections={[...playlists].sort((a, b) =>
+                            compareCollectionUsage(collectionUsage, sourceId("playlist", a.id), sourceId("playlist", b.id)),
+                          ).map((item) => ({
                             key: item.id,
                             title: item.name,
                             subtitle: "",
@@ -5200,9 +6654,8 @@ export default function App() {
                           onOpen={(item) =>
                             openDetail("Playlists", "playlist", item)
                           }
-                          onPlay={playCardCollection}
-                          isCurrentCollection={isCollectionCurrent}
-                          playingId={player.currentTrackId}
+                          onPlay={(item) => playCardCollection(item, "playlist")}
+                          isCurrentCollection={(item) => isCollectionCurrent(item, "playlist")}
                           isPlaying={player.isPlaying}
                         />
                         {!playlists.length && (
@@ -5215,8 +6668,35 @@ export default function App() {
                     )}
                   </>
                 )}
+                <div className="discover-page-host" hidden={page.section !== "Discover" || (isAndroid && mobileTab !== "home")}>
+                  {visitedCatalogue.discover && <Suspense fallback={<div className="discover-notice" role="status">Loading Discover…</div>}><DiscoverScreen
+                    active={page.section === "Discover" && (!isAndroid || mobileTab === "home")}
+                    initialQuery={discoveryInitialQuery}
+                    initialTrack={discoveryInitialTrack}
+                    initialLocalTrack={discoveryInitialLocalTrack}
+                    listeningArtists={listeningArtists}
+                    artistSeeds={recommendationArtistSeeds}
+                    seedArtistOverride={discoverySeedOverride}
+                    browseRequest={discoveryBrowseRequest}
+                    searchRequest={discoverySearchRequest}
+                    backRef={discoverBackRef}
+                    forwardRef={discoverForwardRef}
+                    onNavigationChange={setDiscoverNavigation}
+                    onPlayLibraryTrack={(track) => playCollection(track, tracks, sourceId("discover"))}
+                    onFavoriteTrack={(trackId, discovery) => toggleFavorite(trackId, storeDiscoveryMetadata(trackId, discovery))}
+                    onAddToPlaylist={(playlist, localTrack, discovery) => addToPlaylist(playlist, localTrack, storeDiscoveryMetadata(localTrack.id, discovery))}
+                    onPlaySpotify={(url) => { void openUrl(url).catch(() => showToast("Could not open Spotify.")); }}
+                    playlists={playlists}
+                    favoriteTrackIds={favorites}
+                    onBack={() => { if (history.index > 0) travel(-1); else navigate({ section: "Home" }); }}
+                    libraryTracks={tracks}
+                    downloads={youtubeDownloads}
+                    onQueue={(candidate) => queueYoutubeDownload(candidate, undefined, undefined, true)}
+                    onDownloadControl={(id, action) => { void controlYoutubeDownload(id, action); }}
+                  /></Suspense>}
+                </div>
                 <div className="spotify-page-host" hidden={page.section !== "Spotify" || (isAndroid && mobileTab !== "home")}>
-                  <SpotifyImportScreen
+                  {visitedCatalogue.spotify && <Suspense fallback={<div className="discover-notice" role="status">Loading Spotify…</div>}><SpotifyImportScreen
                     mobile={isAndroid}
                     onBack={() => {
                       if (history.index > 0) travel(-1);
@@ -5231,7 +6711,7 @@ export default function App() {
                     onDownloadControl={(id, action) => {
                       void controlYoutubeDownload(id, action);
                     }}
-                  />
+                  /></Suspense>}
                 </div>
               </>
             </div>
@@ -5590,7 +7070,7 @@ export default function App() {
               layout="bar"
               player={player}
               disabled={!tracks.length}
-              onShuffle={() => void runQueueMotion(api.shuffle)}
+              onShuffle={() => void runQueueMotion(toggleShuffle)}
               onPrevious={() => void run(api.previous)}
               onToggle={() =>
                 void run(
@@ -5686,22 +7166,23 @@ export default function App() {
             </button>
           </div>
         </footer>
-        {((scanning && !scanNotificationDismissed) || message) && (
+        {((scanning && !scanNotificationDismissed) || dashboardOpening || message) && (
           <div className="app-notification-stack" aria-live="polite">
+            {dashboardOpening && (
+              <div className="app-notification-badge account-opening" role="status">
+                <span className="app-notification-spinner loading-indicator" aria-hidden="true" />
+                <span className="app-notification-copy">
+                  {dashboardOpening === "preparing" ? "Signing you in…" : "Opening dashboard…"}
+                </span>
+              </div>
+            )}
             {scanning && !scanNotificationDismissed && (
               <div className="app-notification-badge scanning" role="status">
-                <span className="app-notification-spinner loading-indicator" />
-                <div className="app-notification-copy">
-                  {scanProgress?.phase ?? "Scanning music and artwork…"}
-                  {scanProgress?.phase === "Finding audio files" &&
-                  scanProgress.processed
-                    ? ` · ${scanProgress.processed.toLocaleString()} found`
-                    : scanProgress?.total
-                      ? ` · ${scanProgress.processed.toLocaleString()} of ${scanProgress.total.toLocaleString()}`
-                      : ""}
-                </div>
+                <span className="app-notification-spinner loading-indicator" aria-hidden="true" />
+                <span className="app-notification-copy">Scanning library…</span>
                 <button
                   className="app-notification-action"
+                  disabled={!scanPhase}
                   onClick={() => void api.cancelScan().catch(() => {})}
                 >
                   Cancel
@@ -5920,7 +7401,7 @@ export default function App() {
                   <TransportControls
                     layout="full"
                     player={player}
-                    onShuffle={() => void runQueueMotion(api.shuffle)}
+                    onShuffle={() => void runQueueMotion(toggleShuffle)}
                     onPrevious={() => void run(api.previous)}
                     onToggle={() =>
                       void run(
@@ -6069,12 +7550,8 @@ export default function App() {
                               key={track.id}
                               onClick={() =>
                                 void run(() =>
-                                  api.playCollection(
-                                    fullBrowsePlaylistTracks.map(
-                                      (item) => item.id,
-                                    ),
-                                    track.id,
-                                  ),
+                                  startSource(fullBrowsePlaylistTracks.map((item) => item.id), track.id,
+                                    sourceId("playlist", fullBrowsePlaylistId)),
                                 )
                               }
                             >
@@ -6165,8 +7642,8 @@ export default function App() {
                                   <span>
                                     <strong>{playlist.name}</strong>
                                     <small>
-                                      {playlistTracks.length}{" "}
-                                      {playlistTracks.length === 1
+                                      {playlistSongCount(playlist)}{" "}
+                                      {playlistSongCount(playlist) === 1
                                         ? "song"
                                         : "songs"}
                                     </small>
@@ -6195,10 +7672,7 @@ export default function App() {
                                   key={track.id}
                                   onClick={() =>
                                     void run(() =>
-                                      api.playCollection(
-                                        availableTracks.map((item) => item.id),
-                                        track.id,
-                                      ),
+                                      startSource(availableTracks.map((item) => item.id), track.id, sourceId("songs")),
                                     )
                                   }
                                 >
@@ -6414,292 +7888,297 @@ export default function App() {
           </header>
           {footerTrack ? (
             <>
-              <div
-                className={`mobile-player-art-swipe ${mobilePlayerLyricsOpen ? "showing-lyrics" : ""} ${mobileTrackIsDragging ? "is-dragging" : ""} ${mobileTrackSwipeOffset < 0 ? "swiping-next" : mobileTrackSwipeOffset > 0 ? "swiping-previous" : ""}`}
-                style={
-                  {
-                    "--mobile-art-offset": `${mobileTrackSwipeOffset}px`,
-                    "--mobile-art-rotation": `${mobileTrackSwipeOffset * 0.012}deg`,
-                    "--mobile-art-opacity": `${Math.max(0.68, 1 - Math.abs(mobileTrackSwipeOffset) / 1000)}`,
-                  } as CSSProperties
-                }
-                onPointerDown={
-                  !mobilePlayerLyricsOpen
-                    ? (event) => {
-                        mobileTrackSwipeStartX.current = event.clientX;
-                        mobileTrackSwipeMoved.current = false;
-                        setMobileTrackIsDragging(true);
-                        event.currentTarget.setPointerCapture(event.pointerId);
-                      }
-                    : undefined
-                }
-                onPointerMove={
-                  !mobilePlayerLyricsOpen
-                    ? (event) => {
-                        if (mobileTrackSwipeStartX.current !== null)
-                          setMobileTrackSwipeOffset(
-                            Math.max(
-                              -220,
-                              Math.min(
-                                220,
-                                event.clientX - mobileTrackSwipeStartX.current,
-                              ),
-                            ),
-                          );
-                      }
-                    : undefined
-                }
-                onPointerUp={
-                  !mobilePlayerLyricsOpen
-                    ? (event) => {
-                        const start = mobileTrackSwipeStartX.current;
-                        mobileTrackSwipeStartX.current = null;
-                        setMobileTrackIsDragging(false);
-                        const delta = event.clientX - (start ?? event.clientX);
-                        const commitThreshold = Math.max(
-                          72,
-                          event.currentTarget.clientWidth * 0.22,
-                        );
-                        setMobileTrackSwipeOffset(0);
-                        if (start === null) return;
-                        if (delta <= -commitThreshold) {
-                          mobileTrackSwipeMoved.current = true;
-                          void run(api.next);
-                        } else if (delta >= commitThreshold) {
-                          mobileTrackSwipeMoved.current = true;
-                          void run(api.previous);
+              <div className="mobile-player-body">
+                <div className="mobile-player-art-column">
+                  <div
+                    className={`mobile-player-art-swipe ${mobilePlayerLyricsOpen ? "showing-lyrics" : ""} ${mobileTrackIsDragging ? "is-dragging" : ""} ${mobileTrackSwipeOffset < 0 ? "swiping-next" : mobileTrackSwipeOffset > 0 ? "swiping-previous" : ""}`}
+                    style={
+                      {
+                        "--mobile-art-offset": `${mobileTrackSwipeOffset}px`,
+                        "--mobile-art-rotation": `${mobileTrackSwipeOffset * 0.012}deg`,
+                        "--mobile-art-opacity": `${Math.max(0.68, 1 - Math.abs(mobileTrackSwipeOffset) / 1000)}`,
+                      } as CSSProperties
+                    }
+                    onPointerDown={
+                      !mobilePlayerLyricsOpen
+                        ? (event) => {
+                            mobileTrackSwipeStartX.current = event.clientX;
+                            mobileTrackSwipeMoved.current = false;
+                            setMobileTrackIsDragging(true);
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                          }
+                        : undefined
+                    }
+                    onPointerMove={
+                      !mobilePlayerLyricsOpen
+                        ? (event) => {
+                            if (mobileTrackSwipeStartX.current !== null)
+                              setMobileTrackSwipeOffset(
+                                Math.max(
+                                  -220,
+                                  Math.min(
+                                    220,
+                                    event.clientX - mobileTrackSwipeStartX.current,
+                                  ),
+                                ),
+                              );
+                          }
+                        : undefined
+                    }
+                    onPointerUp={
+                      !mobilePlayerLyricsOpen
+                        ? (event) => {
+                            const start = mobileTrackSwipeStartX.current;
+                            mobileTrackSwipeStartX.current = null;
+                            setMobileTrackIsDragging(false);
+                            const delta = event.clientX - (start ?? event.clientX);
+                            const commitThreshold = Math.max(
+                              72,
+                              event.currentTarget.clientWidth * 0.22,
+                            );
+                            setMobileTrackSwipeOffset(0);
+                            if (start === null) return;
+                            if (delta <= -commitThreshold) {
+                              mobileTrackSwipeMoved.current = true;
+                              void run(api.next);
+                            } else if (delta >= commitThreshold) {
+                              mobileTrackSwipeMoved.current = true;
+                              void run(api.previous);
+                            }
+                          }
+                        : undefined
+                    }
+                    onPointerCancel={() => {
+                      mobileTrackSwipeStartX.current = null;
+                      setMobileTrackIsDragging(false);
+                      setMobileTrackSwipeOffset(0);
+                    }}
+                  >
+                    {!mobilePlayerLyricsOpen && (
+                      <>
+                        {mobileSwipeNextTrack && (
+                          <div
+                            className="mobile-player-swipe-preview mobile-player-swipe-preview-next"
+                            aria-hidden="true"
+                          >
+                            <Cover
+                              className="mobile-player-cover"
+                              keys={[mobileSwipeNextTrack.artworkKey]}
+                            />
+                          </div>
+                        )}
+                        {mobileSwipePreviousTrack && (
+                          <div
+                            className="mobile-player-swipe-preview mobile-player-swipe-preview-previous"
+                            aria-hidden="true"
+                          >
+                            <Cover
+                              className="mobile-player-cover"
+                              keys={[mobileSwipePreviousTrack.artworkKey]}
+                            />
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {mobilePlayerLyricsOpen ? (
+                      <div className="mobile-player-inline-lyrics">
+                        <LyricsView
+                          track={footerTrack}
+                          text={lyricsText ?? ""}
+                          positionMs={player.positionMs}
+                          offsetMs={lyricsOffsetMs}
+                          source={lyricsSource}
+                          loading={lyricsLoading}
+                          expanded
+                          onImported={(result) =>
+                            handleLyricsImported(footerTrack.id, result)
+                          }
+                          onOffsetSaved={setLyricsOffsetMs}
+                          onExpand={() => setMobileLyricsExpanded(true)}
+                          onClose={() => setMobilePlayerLyricsOpen(false)}
+                          onSeek={(positionMs) =>
+                            void run(() => api.seek(positionMs))
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <button
+                        className="mobile-player-cover-button"
+                        aria-label={
+                          footerTrack.hasLyrics ? "Show lyrics" : "Album art"
                         }
-                      }
-                    : undefined
-                }
-                onPointerCancel={() => {
-                  mobileTrackSwipeStartX.current = null;
-                  setMobileTrackIsDragging(false);
-                  setMobileTrackSwipeOffset(0);
-                }}
-              >
-                {!mobilePlayerLyricsOpen && (
-                  <>
-                    {mobileSwipeNextTrack && (
-                      <div
-                        className="mobile-player-swipe-preview mobile-player-swipe-preview-next"
-                        aria-hidden="true"
+                        onClick={() => {
+                          if (mobileTrackSwipeMoved.current) {
+                            mobileTrackSwipeMoved.current = false;
+                            return;
+                          }
+                          if (footerTrack.hasLyrics)
+                            setMobilePlayerLyricsOpen(true);
+                        }}
                       >
                         <Cover
                           className="mobile-player-cover"
-                          keys={[mobileSwipeNextTrack.artworkKey]}
+                          keys={[footerTrack.artworkKey]}
                         />
-                      </div>
+                      </button>
                     )}
-                    {mobileSwipePreviousTrack && (
-                      <div
-                        className="mobile-player-swipe-preview mobile-player-swipe-preview-previous"
-                        aria-hidden="true"
-                      >
-                        <Cover
-                          className="mobile-player-cover"
-                          keys={[mobileSwipePreviousTrack.artworkKey]}
-                        />
-                      </div>
-                    )}
-                  </>
-                )}
-                {mobilePlayerLyricsOpen ? (
-                  <div className="mobile-player-inline-lyrics">
+                  </div>
+                  {footerTrack.hasLyrics && !mobilePlayerLyricsOpen && (
                     <LyricsView
                       track={footerTrack}
                       text={lyricsText ?? ""}
                       positionMs={player.positionMs}
                       isPlaying={player.isPlaying}
                       offsetMs={lyricsOffsetMs}
-                      source={lyricsSource}
-                      loading={lyricsLoading}
-                      audioAmplitude={audioAmplitude}
-                      expanded
-                      onImported={(result) =>
-                        handleLyricsImported(footerTrack.id, result)
-                      }
-                      onOffsetSaved={setLyricsOffsetMs}
-                      onExpand={() => setMobileLyricsExpanded(true)}
-                      onClose={() => setMobilePlayerLyricsOpen(false)}
-                      onSeek={(positionMs) =>
-                        void run(() => api.seek(positionMs))
-                      }
+                      preview
+                      onExpand={() => setMobilePlayerLyricsOpen(true)}
                     />
+                  )}
+                </div>
+                <div className="mobile-player-controls-column">
+                  <div className="mobile-player-track">
+                    <div>
+                      <strong>{footerTrack.title}</strong>
+                      <span className="mobile-player-track-meta">
+                        {footerTrack.hasLyrics && <LyricsBadge />}
+                        <span>{footerTrack.artist}</span>
+                      </span>
+                    </div>
+                    <button
+                      className={
+                        favorites.includes(footerTrack.id) ? "favorite" : ""
+                      }
+                      aria-label="Toggle favorite"
+                      onClick={() => toggleFavorite(footerTrack.id)}
+                    >
+                      <Heart
+                        size={24}
+                        fill={
+                          favorites.includes(footerTrack.id)
+                            ? "url(#michoplay-brand-gradient)"
+                            : "none"
+                        }
+                      />
+                    </button>
                   </div>
-                ) : (
-                  <button
-                    className="mobile-player-cover-button"
-                    aria-label={
-                      footerTrack.hasLyrics ? "Show lyrics" : "Album art"
-                    }
-                    onClick={() => {
-                      if (mobileTrackSwipeMoved.current) {
-                        mobileTrackSwipeMoved.current = false;
-                        return;
+                  <div className="mobile-seek">
+                    <input
+                      type="range"
+                      min="0"
+                      max={Math.max(1, player.durationMs)}
+                      value={Math.min(
+                        seekPreviewMs ?? player.positionMs,
+                        player.durationMs,
+                      )}
+                      style={
+                        {
+                          "--range-value": `${Math.min(100, player.durationMs ? ((seekPreviewMs ?? player.positionMs) / player.durationMs) * 100 : 0)}%`,
+                        } as CSSProperties
                       }
-                      if (footerTrack.hasLyrics)
-                        setMobilePlayerLyricsOpen(true);
-                    }}
-                  >
-                    <Cover
-                      className="mobile-player-cover"
-                      keys={[footerTrack.artworkKey]}
+                      aria-label="Seek"
+                      disabled={!current}
+                      onChange={(event) => previewSeek(Number(event.target.value))}
+                      onPointerUp={(event) =>
+                        void commitSeek(Number(event.currentTarget.value))
+                      }
+                      onKeyUp={(event) =>
+                        void commitSeek(Number(event.currentTarget.value))
+                      }
                     />
-                  </button>
-                )}
-              </div>
-              {footerTrack.hasLyrics && !mobilePlayerLyricsOpen && (
-                <LyricsView
-                  track={footerTrack}
-                  text={lyricsText ?? ""}
-                  positionMs={player.positionMs}
-                  offsetMs={lyricsOffsetMs}
-                  preview
-                  onExpand={() => setMobilePlayerLyricsOpen(true)}
-                />
-              )}
-              <div className="mobile-player-track">
-                <div>
-                  <strong>{footerTrack.title}</strong>
-                  <span className="mobile-player-track-meta">
-                    {footerTrack.hasLyrics && <LyricsBadge />}
-                    <span>{footerTrack.artist}</span>
-                  </span>
+                    <div>
+                      <span>{time(seekPreviewMs ?? player.positionMs)}</span>
+                      <span>{time(player.durationMs)}</span>
+                    </div>
+                  </div>
+                  <div className="mobile-player-controls">
+                    <button
+                      className={`shuffle-control ${player.shuffle ? "active" : ""}`}
+                      aria-label="Shuffle"
+                      onClick={() => void toggleShuffle()}
+                    >
+                      <Shuffle size={22} />
+                    </button>
+                    <button
+                      aria-label="Previous track"
+                      onClick={() => void run(api.previous)}
+                    >
+                      <SkipBack size={27} fill="currentColor" />
+                    </button>
+                    <button
+                      className="mobile-big-play"
+                      aria-label={player.isPlaying ? "Pause" : "Play"}
+                      onClick={() =>
+                        void run(
+                          current ? api.toggle : () => api.play(footerTrack.id),
+                        )
+                      }
+                    >
+                      {player.isPlaying ? (
+                        <Pause size={28} fill="currentColor" />
+                      ) : (
+                        <Play size={28} fill="currentColor" />
+                      )}
+                    </button>
+                    <button
+                      aria-label="Next track"
+                      onClick={() => void run(api.next)}
+                    >
+                      <SkipForward size={27} fill="currentColor" />
+                    </button>
+                    <button
+                      className={`repeat-control ${player.repeatMode !== "off" ? "active" : ""}`}
+                      aria-label={`Repeat ${player.repeatMode}`}
+                      onClick={() => void run(api.repeat)}
+                    >
+                      ↻
+                      {player.repeatMode === "one" && (
+                        <small className="repeat-one-badge">1</small>
+                      )}
+                    </button>
+                  </div>
+                  <div className="mobile-player-actions has-lyrics">
+                    <button
+                      className={`mobile-player-timer ${player.sleepTimerRemainingMs !== null || player.sleepTimerAtTrackEnd ? "active" : ""}`}
+                      aria-label={
+                        player.sleepTimerRemainingMs !== null
+                          ? `Sleep timer: ${sleepTimerLabel(player.sleepTimerRemainingMs)} remaining`
+                          : player.sleepTimerAtTrackEnd
+                            ? "Sleep timer: end of track"
+                            : "Set sleep timer"
+                      }
+                      onClick={() => setMobileSleepTimerOpen(true)}
+                    >
+                      <Timer size={22} />
+                      {(player.sleepTimerRemainingMs !== null ||
+                        player.sleepTimerAtTrackEnd) && (
+                        <span>
+                          {player.sleepTimerAtTrackEnd
+                            ? "Track end"
+                            : sleepTimerLabel(player.sleepTimerRemainingMs!)}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      className={`mobile-lyrics-trigger ${mobilePlayerLyricsOpen ? "active" : ""}`}
+                      aria-label={
+                        mobilePlayerLyricsOpen ? "Close lyrics" : "Show lyrics"
+                      }
+                      aria-pressed={mobilePlayerLyricsOpen}
+                      title={mobilePlayerLyricsOpen ? "Close lyrics" : "Lyrics"}
+                      onClick={() => setMobilePlayerLyricsOpen((open) => !open)}
+                    >
+                      <Mic2 size={22} />
+                    </button>
+                    <button aria-label="Volume" title="Volume" onClick={() => void run(() => api.nativePlayerSheet("volume", player.volume, equalizerBands, equalizerEnabled))}><Volume2 size={22} /></button>
+                    <button aria-label="Equalizer" title="Equalizer" onClick={() => void run(() => api.nativePlayerSheet("equalizer", player.volume, equalizerBands, equalizerEnabled))}><ListFilter size={22} /></button>
+                    <button
+                      aria-label="Show queue"
+                      onClick={() => setMobileQueueOpen(true)}
+                    >
+                      <ListMusic size={22} />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  className={
-                    favorites.includes(footerTrack.id) ? "favorite" : ""
-                  }
-                  aria-label="Toggle favorite"
-                  onClick={() => toggleFavorite(footerTrack.id)}
-                >
-                  <Heart
-                    size={24}
-                    fill={
-                      favorites.includes(footerTrack.id)
-                        ? "url(#michoplay-brand-gradient)"
-                        : "none"
-                    }
-                  />
-                </button>
-              </div>
-              <div className="mobile-seek">
-                <input
-                  type="range"
-                  min="0"
-                  max={Math.max(1, player.durationMs)}
-                  value={Math.min(
-                    seekPreviewMs ?? player.positionMs,
-                    player.durationMs,
-                  )}
-                  style={
-                    {
-                      "--range-value": `${Math.min(100, player.durationMs ? ((seekPreviewMs ?? player.positionMs) / player.durationMs) * 100 : 0)}%`,
-                    } as CSSProperties
-                  }
-                  aria-label="Seek"
-                  disabled={!current}
-                  onChange={(event) => previewSeek(Number(event.target.value))}
-                  onPointerUp={(event) =>
-                    void commitSeek(Number(event.currentTarget.value))
-                  }
-                  onKeyUp={(event) =>
-                    void commitSeek(Number(event.currentTarget.value))
-                  }
-                />
-                <div>
-                  <span>{time(seekPreviewMs ?? player.positionMs)}</span>
-                  <span>{time(player.durationMs)}</span>
-                </div>
-              </div>
-              <div className="mobile-player-controls">
-                <button
-                  className={`shuffle-control ${player.shuffle ? "active" : ""}`}
-                  aria-label="Shuffle"
-                  onClick={() => void run(api.shuffle)}
-                >
-                  <Shuffle size={22} />
-                </button>
-                <button
-                  aria-label="Previous track"
-                  onClick={() => void run(api.previous)}
-                >
-                  <SkipBack size={27} fill="currentColor" />
-                </button>
-                <button
-                  className="mobile-big-play"
-                  aria-label={player.isPlaying ? "Pause" : "Play"}
-                  onClick={() =>
-                    void run(
-                      current ? api.toggle : () => api.play(footerTrack.id),
-                    )
-                  }
-                >
-                  {player.isPlaying ? (
-                    <Pause size={28} fill="currentColor" />
-                  ) : (
-                    <Play size={28} fill="currentColor" />
-                  )}
-                </button>
-                <button
-                  aria-label="Next track"
-                  onClick={() => void run(api.next)}
-                >
-                  <SkipForward size={27} fill="currentColor" />
-                </button>
-                <button
-                  className={`repeat-control ${player.repeatMode !== "off" ? "active" : ""}`}
-                  aria-label={`Repeat ${player.repeatMode}`}
-                  onClick={() => void run(api.repeat)}
-                >
-                  ↻
-                  {player.repeatMode === "one" && (
-                    <small className="repeat-one-badge">1</small>
-                  )}
-                </button>
-              </div>
-              <div className="mobile-player-actions has-lyrics">
-                <button
-                  className={`mobile-player-timer ${player.sleepTimerRemainingMs !== null || player.sleepTimerAtTrackEnd ? "active" : ""}`}
-                  aria-label={
-                    player.sleepTimerRemainingMs !== null
-                      ? `Sleep timer: ${sleepTimerLabel(player.sleepTimerRemainingMs)} remaining`
-                      : player.sleepTimerAtTrackEnd
-                        ? "Sleep timer: end of track"
-                        : "Set sleep timer"
-                  }
-                  onClick={() => setMobileSleepTimerOpen(true)}
-                >
-                  <Timer size={22} />
-                  {(player.sleepTimerRemainingMs !== null ||
-                    player.sleepTimerAtTrackEnd) && (
-                    <span>
-                      {player.sleepTimerAtTrackEnd
-                        ? "Track end"
-                        : sleepTimerLabel(player.sleepTimerRemainingMs!)}
-                    </span>
-                  )}
-                </button>
-                <button
-                  className={`mobile-lyrics-trigger ${mobilePlayerLyricsOpen ? "active" : ""}`}
-                  aria-label={
-                    mobilePlayerLyricsOpen ? "Close lyrics" : "Show lyrics"
-                  }
-                  aria-pressed={mobilePlayerLyricsOpen}
-                  title={mobilePlayerLyricsOpen ? "Close lyrics" : "Lyrics"}
-                  onClick={() => setMobilePlayerLyricsOpen((open) => !open)}
-                >
-                  <Mic2 size={22} />
-                </button>
-                <button aria-label="Volume" title="Volume" onClick={() => void run(() => api.nativePlayerSheet("volume", player.volume, equalizerBands, equalizerEnabled))}><Volume2 size={22} /></button>
-                <button aria-label="Equalizer" title="Equalizer" onClick={() => void run(() => api.nativePlayerSheet("equalizer", player.volume, equalizerBands, equalizerEnabled))}><ListFilter size={22} /></button>
-                <button
-                  aria-label="Show queue"
-                  onClick={() => setMobileQueueOpen(true)}
-                >
-                  <ListMusic size={22} />
-                </button>
               </div>
             </>
           ) : (
@@ -6718,6 +8197,19 @@ export default function App() {
             </div>
           )}
         </section>
+      )}
+      {isAndroid && mobilePlayerOpen && (
+        <MobileNav
+          mobileTab={mobileTab}
+          section={page.section}
+          downloadCount={mobileDownloadBadgeCount}
+          downloadNavRef={downloadNavRef}
+          onHome={() => setMobileTab("home")}
+          onLibrary={() => setMobileTab("library")}
+          onYoutube={openYoutubePage}
+          onDownloads={openMobileDownloads}
+          onSearch={() => setMobileTab("search")}
+        />
       )}
       {isAndroid && mobileLyricsExpanded && footerTrack && (
         <div className="mobile-lyrics-fullscreen">
@@ -6908,24 +8400,44 @@ export default function App() {
                   (reorder.from < reorder.to
                     ? index > reorder.from && index <= reorder.to
                     : index >= reorder.to && index < reorder.from);
+                const swipe =
+                  mobileQueueSwipe?.index === index ? mobileQueueSwipe : null;
                 const rowStyle = {
                   "--queue-drag-offset": dragged
                     ? `${reorder.offset}px`
                     : "0px",
                   "--queue-shift-y": shifting
-                    ? `${reorder.from < reorder.to ? -60 : 60}px`
+                    ? `${reorder.from < reorder.to ? -reorder.rowHeight : reorder.rowHeight}px`
                     : "0px",
+                  "--queue-swipe-x": `${swipe?.offset ?? 0}px`,
+                  "--queue-swipe-progress": swipe
+                    ? Math.min(
+                        1,
+                        Math.abs(swipe.offset) /
+                          (swipe.width * queueSwipeRemoveThreshold),
+                      )
+                    : 0,
                 } as CSSProperties;
                 return track ? (
                   <div
-                    className={`mobile-queue-row ${dragged ? "dragging" : ""} ${reorder?.to === index && reorder.from !== index ? "drop-target" : ""}`}
+                    className={`mobile-queue-row ${dragged ? "dragging" : ""} ${reorder?.to === index && reorder.from !== index ? "drop-target" : ""} ${swipe ? (swipe.releasing ? "swipe-releasing" : "swiping") : ""} ${swipe && swipe.offset !== 0 ? (swipe.offset < 0 ? "swipe-left" : "swipe-right") : ""}`}
                     style={rowStyle}
                     data-queue-index={index}
                     key={id}
                   >
+                    <span className="mobile-queue-swipe-hint" aria-hidden="true">
+                      <Trash2 size={18} />
+                      <Trash2 size={18} />
+                    </span>
                     <button
                       className="mobile-queue-song"
                       onClick={() => void run(() => api.play(id))}
+                      onPointerDown={(event) =>
+                        beginMobileQueueSwipe(event, index)
+                      }
+                      onPointerMove={moveMobileQueueSwipe}
+                      onPointerUp={finishMobileQueueSwipe}
+                      onPointerCancel={cancelMobileQueueSwipe}
                     >
                       <Cover
                         className="mobile-queue-cover"
@@ -6960,11 +8472,20 @@ export default function App() {
                           >
                             <ChevronDown size={16} />
                           </button>
+                          <button
+                            className="mobile-queue-remove"
+                            aria-label={`Remove ${track.title} from the queue`}
+                            onClick={() =>
+                              void run(() => api.queueRemove(index))
+                            }
+                          >
+                            <Trash2 size={16} />
+                          </button>
                         </>
                       )}
                       <button
                         className="mobile-queue-drag-handle"
-                        aria-label={`Long press and drag to reorder ${track.title}`}
+                        aria-label={`Drag to reorder ${track.title}`}
                         onPointerDown={(event) =>
                           beginMobileQueueReorder(event, index)
                         }
@@ -6973,6 +8494,20 @@ export default function App() {
                         onPointerCancel={cancelMobileQueueReorder}
                       >
                         <GripVertical size={18} />
+                      </button>
+                      <button
+                        className="mobile-queue-actions menu-trigger"
+                        aria-label={`Actions for ${track.title}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) =>
+                          openTrackMenuAt(
+                            track,
+                            event.currentTarget.getBoundingClientRect(),
+                            index,
+                          )
+                        }
+                      >
+                        <MoreHorizontal size={18} />
                       </button>
                     </div>
                   </div>
@@ -7001,7 +8536,7 @@ export default function App() {
             <div className="mobile-queue-tools">
               <button
                 className={`shuffle-control ${player.shuffle ? "active" : ""}`}
-                onClick={() => void run(api.shuffle)}
+                onClick={() => void toggleShuffle()}
               >
                 <Shuffle size={22} />
                 <span>Shuffle</span>
@@ -7108,6 +8643,105 @@ export default function App() {
           </section>
         </div>
       )}
+      {isAndroid && playlistPicker && (
+        <div
+          className="mobile-sheet-layer"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) setPlaylistPicker(null);
+          }}
+        >
+          <section
+            className="mobile-playlist-sheet"
+            style={mobileSheetStyle("playlists")}
+            onPointerCancel={() => cancelMobileSheetDrag("playlists")}
+            onClickCapture={captureMobileSheetClick}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add to playlist"
+          >
+            <div
+              className="mobile-sheet-handle"
+              role="presentation"
+              onPointerDown={(event) =>
+                beginMobileSheetDrag(event, "playlists")
+              }
+              onPointerMove={(event) => moveMobileSheetDrag(event, "playlists")}
+              onPointerUp={() =>
+                finishMobileSheetDrag("playlists", () =>
+                  setPlaylistPicker(null),
+                )
+              }
+              onPointerCancel={() => cancelMobileSheetDrag("playlists")}
+            />
+            <div className="mobile-playlist-heading">
+              <div>
+                <h2>Add to playlist</h2>
+                <small>{playlistPicker.title}</small>
+              </div>
+              <button
+                className="mobile-close-sheet"
+                aria-label="Close add to playlist"
+                onClick={() => setPlaylistPicker(null)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            {playlists.length > 6 && (
+              <label className="playlist-find">
+                <Search size={16} />
+                <input
+                  placeholder="Find a playlist"
+                  aria-label="Find a playlist"
+                  value={playlistSearch}
+                  onChange={(event) => setPlaylistSearch(event.target.value)}
+                />
+              </label>
+            )}
+            <button
+              className="mobile-playlist-new"
+              onClick={() => {
+                const track = playlistPicker;
+                setPlaylistPicker(null);
+                newPlaylist(track);
+              }}
+            >
+              <Plus size={18} />
+              New playlist
+            </button>
+            <div className="mobile-playlist-options">
+              {matchingPlaylists.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => addToPlaylist(item, playlistPicker)}
+                >
+                  <ListMusic size={18} />
+                  <span>
+                    <strong>{item.name}</strong>
+                    <small>
+                      {playlistSongCount(item)}{" "}
+                      {playlistSongCount(item) === 1 ? "song" : "songs"}
+                    </small>
+                  </span>
+                  {item.trackIds.includes(playlistPicker.id) && (
+                    <Check size={17} className="mobile-playlist-added" />
+                  )}
+                </button>
+              ))}
+              {!playlists.length && (
+                <p className="mobile-queue-empty">
+                  Create your first playlist above.
+                </p>
+              )}
+              {Boolean(playlists.length) &&
+                !matchingPlaylists.length && (
+                  <p className="mobile-queue-empty">
+                    No playlists match “{playlistSearch.trim()}”.
+                  </p>
+                )}
+            </div>
+          </section>
+        </div>
+      )}
       {menu &&
         createPortal(
           <>
@@ -7150,10 +8784,9 @@ export default function App() {
                     onPointerCancel={() => cancelMobileSheetDrag("actions")}
                   />
                   <div className="mobile-action-track">
-                    <Cover
-                      className="mobile-queue-cover"
-                      keys={[menu.track.artworkKey]}
-                    />
+                    {activeCloudMenuSong?.image_url
+                      ? <img className="mobile-queue-cover" src={activeCloudMenuSong.image_url} alt="" />
+                      : <Cover className="mobile-queue-cover" keys={[menu.track.artworkKey]} />}
                     <span>
                       <strong>{menu.track.title}</strong>
                       <small>{menu.track.artist}</small>
@@ -7161,6 +8794,15 @@ export default function App() {
                   </div>
                 </div>
               )}
+              {activeCloudMenuSong ? (
+                selectedPlaylist ? <button role="menuitem" onClick={() => {
+                  confirmRemoveCloudPlaylistSong(selectedPlaylist, activeCloudMenuSong);
+                  setMenu(null);
+                }}>
+                  <Trash2 size={15} />
+                  Remove from playlist
+                </button> : null
+              ) : <>
               <button
                 role="menuitem"
                 onClick={() => openMetadataEditor(menu.track)}
@@ -7168,14 +8810,29 @@ export default function App() {
                 <Pencil size={15} />
                 Edit metadata
               </button>
+              <button role="menuitem" onClick={() => void shareSong(menu.track)}>
+                <Share2 size={15} />
+                Share song
+              </button>
+              {isAndroid ? (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    const track = menu.track;
+                    setMenu(null);
+                    setPlaylistSearch("");
+                    setPlaylistPicker(track);
+                  }}
+                >
+                  <Plus size={15} />
+                  Add to playlist
+                  <ChevronRight size={14} className="menu-arrow" />
+                </button>
+              ) : (
               <div
                 className="playlist-menu-wrap"
-                onMouseEnter={() => {
-                  if (!isAndroid) setPlaylistSubmenu(true);
-                }}
-                onMouseLeave={() => {
-                  if (!isAndroid) setPlaylistSubmenu(false);
-                }}
+                onMouseEnter={() => setPlaylistSubmenu(true)}
+                onMouseLeave={() => setPlaylistSubmenu(false)}
                 onBlur={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget))
                     setPlaylistSubmenu(false);
@@ -7184,9 +8841,7 @@ export default function App() {
                 <button
                   role="menuitem"
                   aria-expanded={playlistSubmenu}
-                  onClick={() =>
-                    setPlaylistSubmenu(isAndroid ? !playlistSubmenu : true)
-                  }
+                  onClick={() => setPlaylistSubmenu(true)}
                 >
                   <Plus size={15} />
                   Add to playlist
@@ -7215,21 +8870,15 @@ export default function App() {
                     </button>
                     <div className="menu-separator" />
                     <div className="playlist-options">
-                      {playlists
-                        .filter((item) =>
-                          item.name
-                            .toLocaleLowerCase()
-                            .includes(playlistSearch.toLocaleLowerCase()),
-                        )
-                        .map((item) => (
-                          <button
-                            key={item.id}
-                            onClick={() => addToPlaylist(item, menu.track)}
-                          >
-                            <ListMusic size={15} />
-                            {item.name}
-                          </button>
-                        ))}
+                      {matchingPlaylists.map((item) => (
+                        <button
+                          key={item.id}
+                          onClick={() => addToPlaylist(item, menu.track)}
+                        >
+                          <ListMusic size={15} />
+                          {item.name}
+                        </button>
+                      ))}
                     </div>
                     {!playlists.length && (
                       <p>Create your first playlist above.</p>
@@ -7237,6 +8886,7 @@ export default function App() {
                   </div>
                 )}
               </div>
+              )}
               {selectedPlaylist && (
                 <button
                   role="menuitem"
@@ -7260,16 +8910,42 @@ export default function App() {
                   ? "Remove from favorites"
                   : "Save to favorites"}
               </button>
-              <button
-                role="menuitem"
-                onClick={() => {
-                  void run(() => api.queueAdd(menu.track.id));
-                  setMenu(null);
-                }}
-              >
-                <ListMusic size={15} />
-                Add to queue
-              </button>
+              {menu.queueIndex === undefined ? (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    void run(() => api.queueAdd(menu.track.id));
+                    setMenu(null);
+                  }}
+                >
+                  <ListMusic size={15} />
+                  Add to queue
+                </button>
+              ) : (
+                <>
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      void run(() => api.queueMove(menu.queueIndex!, 0));
+                      setMenu(null);
+                    }}
+                  >
+                    <ListMusic size={15} />
+                    Play next
+                  </button>
+                  <button
+                    className="action-danger"
+                    role="menuitem"
+                    onClick={() => {
+                      void run(() => api.queueRemove(menu.queueIndex!));
+                      setMenu(null);
+                    }}
+                  >
+                    <Trash2 size={15} />
+                    Remove from queue
+                  </button>
+                </>
+              )}
               <button
                 role="menuitem"
                 onClick={() => {
@@ -7314,22 +8990,17 @@ export default function App() {
                 <AudioLines size={15} />
                 Go to artist
               </button>
-              <button
-                role="menuitem"
-                onClick={() =>
-                  navigate({
-                    section: "Albums",
-                    detail: {
-                      kind: "album",
-                      key: albumKey(menu.track),
-                      title: menu.track.album,
-                    },
-                  })
-                }
-              >
-                <Disc3 size={15} />
-                Go to album
+              <button role="menuitem" onClick={() => void openLocalTrackRadio(menu.track)}>
+                <Radio size={15} />
+                Song radio
               </button>
+              {menu.track.artist.trim() && !/^(unknown(?: artist)?|n\/a|none|null|-)$/i.test(menu.track.artist.trim()) && (
+                <button role="menuitem" onClick={() => openLocalArtistsLike(menu.track)}>
+                  <AudioLines size={15} />
+                  Artists like this
+                </button>
+              )}
+              </>}
             </div>
           </>,
           isAndroid ? (appFrameRef.current ?? document.body) : document.body,
@@ -7432,6 +9103,46 @@ export default function App() {
                 </button>
               </div>
             </section>
+          </section>
+        </div>
+      )}
+      {syncIssuesOpen && backendUser && (
+        <div
+          className="dialog-overlay"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) setSyncIssuesOpen(false);
+          }}
+        >
+          <section
+            className="playlist-dialog sync-issues-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sync-issues-title"
+          >
+            <div className="dialog-title">
+              <h2 id="sync-issues-title">Sync issues</h2>
+              <button className="icon-button" aria-label="Close sync issues" onClick={() => setSyncIssuesOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            {libraryOutbox.rejected(backendUser.id).length === 0 ? (
+              <p className="sync-issues-empty">No sync issues to review.</p>
+            ) : (
+              <ul className="sync-issues-list">
+                {libraryOutbox.rejected(backendUser.id).map((issue) => (
+                  <li key={issue.id} className="sync-issue-row">
+                    <div className="sync-issue-copy">
+                      <strong>{describeSyncIssue(issue.change)}</strong>
+                      <span>{issue.message}</span>
+                    </div>
+                    <div className="sync-issue-actions">
+                      <button onClick={() => retrySyncIssue(issue.id, issue.change)}>Retry</button>
+                      <button onClick={() => dismissSyncIssue(issue.id)}>Dismiss</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </div>
       )}
@@ -7784,7 +9495,7 @@ export default function App() {
                     ),
                   );
                   setAddSongsPlaylistId(null);
-                  setMessage(
+                  showToast(
                     `Added ${ids.length} ${ids.length === 1 ? "song" : "songs"} to playlist.`,
                   );
                 }}

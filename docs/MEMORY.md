@@ -75,3 +75,21 @@ Installed Rust stable 1.99.0 under the user profile with rustup and set it as th
 
 - Folder roots are stored in localStorage and catalog/playback state is in memory; catalog data is rescanned after restart.
 - ALSA development files/pkg-config metadata may be needed to build the Linux audio backend.
+
+### 2026-12-02 — Replay uses native sessions and a shared scene renderer
+
+Implemented always-available Replay with a Rust-owned SQLite ledger, a bounded persistence worker, an always-available nine-scene sequence, and portrait PNG/video export with optional local soundtrack excerpts and fades. The full-window story player uses MichoPlay's blush, cream, and mint palette, the logo asset and wordmark, current local metadata/artwork, and export actions at the end. Existing aggregate play counts are not treated as dated history. Legacy Recently Played data stays separate. Platform acceptance remains documented in [REPLAY.md](REPLAY.md); no production build or installer was run.
+
+### 2026-12-03 — Replay mobile audio and floral motion
+
+Replay now reads native PCM samples directly into Web Audio buffers and prepares excerpts without awaiting a potentially suspended context. A Start music action handles suspended WebViews, and Android media playback is enabled after asynchronous preparation. The page uses a rotating flower without the album-art player card. Preview canvases use display-sized buffers and cached gradient layers at 30 fps; exports retain full resolution. Physical Android validation remains pending because no device was connected; no production build was run.
+
+Replay now uses the supplied visual references as a guide for dark grain, broad diffused glow fields, centered heavy type, a large featured-song cover, and a top playing banner. MichoPlay's logo and blush/cream/mint palette remain shared by the preview and exports. Glow and grain textures are cached, the nine scenes use distinct placements and motion, and reduced motion stays static. Browser scene checks and TypeScript pass; no production build was run.
+
+Home's small Replay shortcut was replaced with a three-card Your Replay shelf below the library shortcuts. Covers use static story background frames; mobile scrolls horizontally and desktop shows a row. The heading logo button opens the Replay page; the three cards directly launch the full-window player at their matching scenes, with no captions. Audio activation occurs inside the click before history loads. No additional story locks or chapter grid were introduced.
+
+Home shelves are isolated from player-position renders with memoized content and callbacks that dispatch to the latest committed handlers. Collection dates and sorting are cached; each Home shelf previews 24 items with Show all for the complete collection. Native player polling skips identical snapshots, prevents overlapping requests, and pauses while the document is hidden. Direct-launch cancellation/error cleanup, scene entry, and parent-update isolation were checked in Chromium at mobile and desktop sizes.
+
+Replay's covers and backgrounds use an original asymmetric glow stream instead of stacked curved bands. The playing indicator and one- or two-line song label share the banner's vertical center, and wrapped labels are cached to avoid repeated measurement during animation.
+
+Replay preparation now has an animated branded scene with an optional silent continuation. Playback begins on the first ready clip, with progressive artwork and bounded history/audio/image waits. ResizeObserver changes explicitly repaint the canvas, including while paused or loading. Chromium checks cover stalled excerpts/artwork, first-clip startup, total preparation timeout, silent continuation, and cleanup on close.

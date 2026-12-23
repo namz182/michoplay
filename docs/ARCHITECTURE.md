@@ -20,11 +20,12 @@ The frontend calls Rust through `src/lib/api.ts`. Rust owns local audio playback
 
 ## Storage
 
+- `replay.sqlite` stores native listening sessions, minute buckets, and Replay recording preferences. A bounded worker persists checkpoints; typed Replay commands aggregate date ranges for the story engine and export. See [REPLAY.md](REPLAY.md).
 - `library.sqlite` stores the scanned track index and metadata cache. Artwork files live beside it in the app data directory.
 - `app-data.sqlite` stores durable UI preferences and user collections as keyed JSON values. Existing `michoplay-*` WebView storage is copied into SQLite on first launch; local storage remains a compatibility mirror and browser fallback.
 - The library config stores selected roots and scan options. Library files stay in their original folders; imported audio is copied into app-managed `Music` storage.
 
-The track index is rebuilt per successfully scanned root. If a configured root is unavailable, its cached records must be retained until that root can be scanned again.
+At launch, the saved track index is installed in the native player before the background refresh starts. Artwork is read from the saved cache on demand, and the previous queue and position are restored paused. The track index is rebuilt per successfully scanned root. If a configured root is unavailable, its cached records must be retained until that root can be scanned again.
 
 ## Platform and external services
 
@@ -51,3 +52,7 @@ Android initializes its bundled yt-dlp and FFmpeg tools before YouTube work, the
 3. Use parameterized SQL and transactions for multi-record updates.
 4. Treat filenames, tags, and downloaded metadata as untrusted input.
 5. Keep playback independent of the WebView lifetime and reconcile UI state with Rust after reload.
+
+### Playback UI refresh and Home rendering
+
+The frontend player poll is serialized and suppressed while the document is hidden, with a refresh on return. Equal snapshots reuse the previous React state, including value comparison for native queue/EQ arrays. Native playback and listening accounting continue independently. Home's memoized content receives stable delegates to current callbacks, so playback-position updates do not re-sort or reconcile its shelves. Shelf dates are calculated once per collection change, and Home previews the newest 24 items per shelf.

@@ -72,15 +72,16 @@ export function MobileNav({
           )}
           <span>Downloads</span>
         </button>
+        <button
+          className={`mobile-nav-search ${mobileTab === "search" ? "active" : ""} ${section === "Settings" ? "settings-open" : ""}`}
+          aria-label="Search"
+          aria-pressed={mobileTab === "search"}
+          onClick={onSearch}
+        >
+          <Search size={24} />
+          <span>Search</span>
+        </button>
       </nav>
-      <button
-        className={`mobile-nav-search ${mobileTab === "search" ? "active" : ""} ${section === "Settings" ? "settings-open" : ""}`}
-        aria-label="Search"
-        aria-pressed={mobileTab === "search"}
-        onClick={onSearch}
-      >
-        <Search size={24} />
-      </button>
     </>
   );
 }

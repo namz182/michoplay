@@ -1,7 +1,7 @@
 {
   "name": "michoplay",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,15 +15,20 @@
     "test:spotify": "node --experimental-strip-types tests/spotify-preview.test.ts",
     "preview": "vite preview",
     "tauri": "tauri",
-    "tauri:prepare-tools": "node scripts/prepare-desktop-tools.mjs"
+    "tauri:prepare-tools": "node scripts/prepare-desktop-tools.mjs",
+    "test:replay": "node --experimental-strip-types tests/replay.test.ts",
+    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-deep-link": "^2.6.3",
     "@tauri-apps/plugin-dialog": "^2.0.0",
+    "@tauri-apps/plugin-http": "2.5.4",
     "@tauri-apps/plugin-opener": "^2.7.2",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "vaul": "^1.1.2"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

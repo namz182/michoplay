@@ -1,0 +1,29 @@
+.replay-share-overlay { position: fixed; inset: 0; z-index: 20; background: #000a; }
+.replay-share-sheet {
+  position: fixed; z-index: 21; bottom: 0; left: 0; right: 0; margin-inline: auto;
+  display: flex; flex-direction: column; width: min(560px, 100vw); max-height: 92dvh;
+  padding: 12px 22px max(18px, env(safe-area-inset-bottom)); overflow-y: auto;
+  border: 1px solid #ffffff12; border-bottom: 0; border-radius: 25px 25px 0 0;
+  background: #202020; color: #f5eee8; outline: none;
+}
+/* Vaul owns the drag transform; center with margins so it never fights that transform. */
+.replay-share-sheet[data-vaul-drawer] { left: 0; right: 0; margin-inline: auto; }
+.replay-share-handle { margin: 0 auto 15px; background: #777; flex-shrink: 0; }
+.replay-share-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.replay-share-heading h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.7px; }
+.replay-share-heading button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: #ffffff0b; color: #f5eee8; }
+.replay-share-description { margin: 0 0 15px; color: #bdb9b5; font-size: 13px; }
+.replay-share-preview { flex-shrink: 0; display: grid; place-items: center; width: min(100%, 25dvh); aspect-ratio: 9/16; min-height: 180px; margin: 0 auto 20px; border-radius: 12px; overflow: hidden; background: #101112; }
+.replay-share-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.replay-share-preview > div, .replay-share-preview > p { padding: 16px; color: #c4bdb7; text-align: center; font-size: 13px; line-height: 1.6; }
+.replay-share-preview button { padding: 10px 16px; border-radius: 20px; background: #d8eee4; color: #302b38; }
+.replay-share-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border-top: 1px solid #ffffff16; padding-top: 18px; }
+.replay-share-actions button { display: flex; align-items: center; gap: 9px; flex-direction: column; padding: 0 0 8px; background: transparent; color: #f5eee8; font: inherit; font-size: 12px; font-weight: 700; }
+.replay-share-actions button > span { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: #ffffff0d; color: #f5eee8; }
+.replay-share-actions button:first-child > span { background: #d8eee4; color: #302b38; }
+.replay-share-hint, .replay-share-notice { margin: 10px 0 0; color: #c4bdb7; text-align: center; font-size: 12px; line-height: 1.5; }
+.replay-share-notice:empty { display: none; }
+.replay-share-link { align-self: center; margin-top: 12px; color: #d8eee4; font-size: 12px; }
+.replay-share-sheet.reduced-motion, .replay-share-sheet.reduced-motion ~ .replay-share-overlay { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { .replay-share-sheet, .replay-share-overlay { animation: none !important; transition: none !important; } }
+@media (max-width: 700px) { .replay-share-preview { width: min(100%, 27dvh); } }

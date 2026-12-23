@@ -9,7 +9,9 @@ export type Section =
   | "Folders"
   | "Favorites"
   | "Recently Played"
+  | "Discover"
   | "Spotify"
+  | "Replay"
   | "Settings";
 export type Detail = {
   kind: "folder" | "album" | "artist" | "playlist";
@@ -24,7 +26,8 @@ export type Collection = {
   subtitle: string;
   tracks: Track[];
 };
-export type TrackMenu = { track: Track; x: number; y: number };
+/** `queueIndex` is set when the menu was opened from a row in the playback queue. */
+export type TrackMenu = { track: Track; x: number; y: number; queueIndex?: number };
 export type DownloadFeedback = {
   key: number;
   label: string;
@@ -41,6 +44,7 @@ export type ListeningRecord = {
   durationMs: number;
 };
 export type SavedPlaybackSession = {
+  sourceId?: string | null;
   currentTrackId: number | null;
   queue: number[];
   positionMs: number;

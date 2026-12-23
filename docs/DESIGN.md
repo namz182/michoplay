@@ -55,6 +55,9 @@ Reuse components and keep interaction patterns consistent across screens. Toolti
 
 - Use 100–200 ms transitions for hover/focus and simple state changes.
 - Keep artwork motion restrained; respect reduced-motion preferences.
+- Cloud song rows shimmer while a download source resolves or its transfer starts. Progress and download states use bare text beside the row actions.
+- Desktop and mobile profiles share an avatar-anchored popover with touch-sized mobile menu items. Opening the account displays a secure sign-in progress alert.
+- Startup and manual library scans display a simple dismissible scanning alert while the saved library remains available.
 - Show focus rings and tooltips for icon-only actions.
 - Keyboard proposals: Space toggles playback outside text fields; Ctrl/Cmd+K opens search; Ctrl/Cmd+L opens library; media keys are handled natively. Keep shortcuts discoverable and configurable where appropriate.
 
@@ -68,3 +71,9 @@ Reuse components and keep interaction patterns consistent across screens. Toolti
 ## Content and states
 
 Design explicit states for no folders, scanning, empty library, no search results, unreadable folders, corrupt tags, unsupported codecs, missing files, unavailable output device, and recovery actions. Explain permission requests in context and never imply cloud access for local features.
+
+## Replay storytelling
+
+Replay uses MichoPlay's dark neutral surfaces and its blush (`#F5C6BE`), cream (`#F5EEE8`), and mint (`#D8EEE4`) brand gradient. The MichoPlay logo and wordmark appear in the page, story scenes, and exports. Diffused glow fields, a fine grain texture, centered oversized type, large local artwork, and sound ripples use tints of the same brand colors. The story layout keeps a dark reading area between animated light fields, with the playing banner near the top. Dashboard controls remain still. Preview, PNG, and video use one deterministic Canvas renderer; video can include short local song excerpts with fades, and reduced motion uses static completed scenes and manual navigation. See [REPLAY.md](REPLAY.md) for timing and accessibility behavior.
+
+Home presents Replay as a dedicated visual card shelf below the library shortcuts. Mobile cards scroll horizontally with a visible next card; desktop cards form a three-column row. The covers reuse the Replay glow artwork and brand logo. The far-left logo button opens the Replay page. Cards have no captions and directly open story playback at their matching scenes.

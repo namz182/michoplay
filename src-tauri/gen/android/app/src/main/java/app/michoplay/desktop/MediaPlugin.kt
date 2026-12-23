@@ -4,6 +4,7 @@ import android.app.Activity
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.ClipData
 import android.content.ContentUris
 import android.content.ContentValues
 import android.net.Uri
@@ -15,6 +16,7 @@ import android.media.MediaScannerConnection
 import android.media.MediaMetadataRetriever
 import android.os.Environment
 import android.util.Log
+import android.view.WindowManager
 import app.tauri.annotation.Command
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.InvokeArg
@@ -23,6 +25,7 @@ import androidx.activity.result.ActivityResult
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -47,6 +50,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.Collections
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.withLock
+
+@InvokeArg
+class CredentialArgs { var key: String = ""; var value: String? = null }
+
+@InvokeArg
+class ReplayExportArgs { var name: String = ""; var mime: String = ""; var dataBase64: String = "" }
 
 @InvokeArg
 class MediaUpdateArgs {
@@ -83,6 +92,9 @@ class NativePlayerSheetArgs {
 class HapticArgs { var style: String = "click" }
 
 @InvokeArg
+class ScreenAwakeArgs { var enabled: Boolean = false }
+
+@InvokeArg
 class LyricsSearchArgs { var url: String = "" }
 
 @InvokeArg
@@ -110,6 +122,14 @@ class ShareTextArgs {
 }
 
 @InvokeArg
+class ShareReplayImageArgs {
+  var dataBase64: String = ""
+  var title: String = "MichoPlay Replay"
+  var text: String = ""
+  var url: String = ""
+}
+
+@InvokeArg
 class MetadataFileAccessArgs { var path: String = "" }
 
 @InvokeArg
@@ -118,6 +138,63 @@ class MetadataFileWriteArgs { var path: String = ""; var tempPath: String = "" }
 @TauriPlugin
 class MediaPlugin(private val activity: Activity) : Plugin(activity) {
   private val io = Executors.newCachedThreadPool()
+
+  @Command
+  fun credentialLoad(invoke: Invoke) {
+    io.execute {
+      try {
+        val args = invoke.parseArgs(CredentialArgs::class.java)
+        require(args.key in listOf("api-token", "auth-pkce-verifier"))
+        val encoded = activity.getSharedPreferences("michoplay-credentials", 0).getString(args.key, null)
+        val result = JSObject()
+        if (encoded != null) {
+          val pieces = encoded.split(":", limit = 2)
+          require(pieces.size == 2)
+          val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+          cipher.init(javax.crypto.Cipher.DECRYPT_MODE, credentialKey(), javax.crypto.spec.GCMParameterSpec(128, android.util.Base64.decode(pieces[0], android.util.Base64.NO_WRAP)))
+          result.put("value", String(cipher.doFinal(android.util.Base64.decode(pieces[1], android.util.Base64.NO_WRAP)), Charsets.UTF_8))
+        }
+        invoke.resolve(result)
+      } catch (_: Exception) { invoke.reject("Your saved session could not be opened securely. Please sign in again.") }
+    }
+  }
+
+  @Synchronized
+  private fun credentialKey(): javax.crypto.SecretKey {
+    val store = java.security.KeyStore.getInstance("AndroidKeyStore")
+    store.load(null)
+    val alias = "michoplay-session-key"
+    val existing = store.getKey(alias, null)
+    if (existing != null) return existing as javax.crypto.SecretKey
+    val generator = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore")
+    generator.init(android.security.keystore.KeyGenParameterSpec.Builder(alias, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+      .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+      .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).build())
+    return generator.generateKey()
+  }
+
+  @Command
+  fun credentialSave(invoke: Invoke) {
+    io.execute {
+      try {
+        val args = invoke.parseArgs(CredentialArgs::class.java)
+        require(args.key in listOf("api-token", "auth-pkce-verifier"))
+        val editor = activity.getSharedPreferences("michoplay-credentials", 0).edit()
+        val value = args.value
+        if (value == null) editor.remove(args.key)
+        else {
+          require(value.length <= 8192)
+          val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+          cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, credentialKey())
+          val encoded = android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP) + ":" + android.util.Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), android.util.Base64.NO_WRAP)
+          editor.putString(args.key, encoded)
+        }
+        check(editor.commit())
+        invoke.resolve()
+      } catch (_: Exception) { invoke.reject("Your session could not be saved securely. Please try again.") }
+    }
+  }
+
   private val downloads = CopyOnWriteArrayList<MutableMap<String, Any?>>()
   private val jobGenerations = ConcurrentHashMap<String, AtomicInteger>()
   private val activeDownloads = AtomicInteger(0)
@@ -174,6 +251,112 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
   fun takePendingShortcut(invoke: Invoke) {
     val action = synchronized(pendingShortcuts) { pendingShortcuts.firstOrNull()?.also { pendingShortcuts.remove(it) } }
     invoke.resolveObject(JSObject().apply { put("action", action) })
+  }
+
+  @Command
+  fun saveReplayExport(invoke: Invoke) {
+    val args = invoke.parseArgs(ReplayExportArgs::class.java)
+    if (!args.name.matches(Regex("MichoPlay-Replay-[A-Za-z0-9.-]+\\.(mp4|webm|png)")) || args.mime !in listOf("video/mp4", "video/webm", "image/png") || args.dataBase64.length > 100_000_000) {
+      invoke.reject("Invalid Replay export.")
+      return
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        type = args.mime
+        addCategory(Intent.CATEGORY_OPENABLE)
+        putExtra(Intent.EXTRA_TITLE, args.name)
+      }
+      activity.runOnUiThread { startActivityForResult(invoke, intent, "onReplayDestinationChosen") }
+      return
+    }
+    io.execute {
+      var destination: Uri? = null
+      try {
+        val bytes = android.util.Base64.decode(args.dataBase64, android.util.Base64.DEFAULT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, args.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, args.mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MichoPlay")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+          }
+          destination = activity.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Downloads is unavailable.")
+          activity.contentResolver.openOutputStream(destination!!)?.use { it.write(bytes) }
+            ?: throw IOException("Downloads is unavailable.")
+          activity.contentResolver.update(destination!!, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        }
+        invoke.resolve(JSObject().apply { put("saved", true) })
+      } catch (_: Exception) {
+        destination?.let { runCatching { activity.contentResolver.delete(it, null, null) } }
+        invoke.reject("Replay couldn’t be saved to Downloads.")
+      }
+    }
+  }
+
+  @ActivityCallback
+  fun onReplayDestinationChosen(invoke: Invoke, result: ActivityResult) {
+    val uri = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || uri == null) {
+      invoke.resolve(JSObject().apply { put("saved", false) })
+      return
+    }
+    io.execute {
+      try {
+        val args = invoke.parseArgs(ReplayExportArgs::class.java)
+        val bytes = android.util.Base64.decode(args.dataBase64, android.util.Base64.DEFAULT)
+        activity.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+          ?: throw IOException("This destination is unavailable.")
+        invoke.resolve(JSObject().apply { put("saved", true) })
+      } catch (_: Exception) {
+        invoke.reject("Replay couldn’t be saved. Choose another destination.")
+      }
+    }
+  }
+
+  @Command
+  fun shareReplayImage(invoke: Invoke) {
+    val args = invoke.parseArgs(ShareReplayImageArgs::class.java)
+    if (args.dataBase64.length > 16 * 1024 * 1024 || args.text.length > 16000 || args.title.length > 200) {
+      invoke.reject("This Replay image is too large to share.")
+      return
+    }
+    io.execute {
+      try {
+        val bytes = android.util.Base64.decode(args.dataBase64, android.util.Base64.DEFAULT)
+        val signature = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+        if (bytes.size > 12 * 1024 * 1024 || !bytes.take(8).toByteArray().contentEquals(signature)) {
+          invoke.reject("The Replay image could not be read.")
+          return@execute
+        }
+        val directory = File(activity.cacheDir, "replay-shares").apply { mkdirs() }
+        val staleBefore = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+        directory.listFiles()?.filter { it.isFile && it.lastModified() < staleBefore }?.forEach { it.delete() }
+        val image = File(directory, "MichoPlay-Replay-${System.nanoTime()}.png")
+        image.outputStream().use { it.write(bytes) }
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", image)
+        val sharedText = listOf(args.text.trim(), args.url.trim()).filter { it.isNotBlank() }.joinToString("\n\n")
+        activity.runOnUiThread {
+          try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+              type = "image/png"
+              putExtra(Intent.EXTRA_STREAM, uri)
+              putExtra(Intent.EXTRA_TITLE, args.title)
+              putExtra(Intent.EXTRA_SUBJECT, args.title)
+              putExtra(Intent.EXTRA_TEXT, sharedText)
+              clipData = ClipData.newUri(activity.contentResolver, "MichoPlay Replay", uri)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(Intent.createChooser(intent, "Share your Replay"))
+            invoke.resolve()
+          } catch (_: Exception) {
+            invoke.reject("The Android share menu couldn’t open. Save the image instead.")
+          }
+        }
+      } catch (_: Exception) {
+        invoke.reject("The Replay image couldn’t be shared. Try saving it instead.")
+      }
+    }
   }
 
   @Command
@@ -237,6 +420,46 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
           }
           invoke.resolveObject(roots.toList())
         } catch (error: Exception) { invoke.reject(error.message ?: "Could not discover music on this device.") }
+      }
+    }
+  }
+
+  /**
+   * A fingerprint of the system audio index. The OS maintains it, so this answers in
+   * milliseconds where walking shared storage takes seconds. The newest timestamp spots
+   * additions and edits; the row count spots deletions, which bump no timestamp.
+   */
+  @Command
+  fun audioIndexFingerprint(invoke: Invoke) {
+    withAudioPermission(invoke) {
+      io.execute {
+        try {
+          var newestModifiedSeconds = 0L
+          var count = 0L
+          val projection = arrayOf(MediaStore.Audio.Media.DATE_MODIFIED)
+          activity.contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            null,
+            null,
+            null,
+          )?.use { cursor ->
+            val modifiedColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+            while (cursor.moveToNext()) {
+              count += 1
+              if (modifiedColumn >= 0) {
+                val modified = cursor.getLong(modifiedColumn)
+                if (modified > newestModifiedSeconds) newestModifiedSeconds = modified
+              }
+            }
+          }
+          invoke.resolveObject(JSObject().apply {
+            put("newestModifiedSeconds", newestModifiedSeconds)
+            put("count", count)
+          })
+        } catch (error: Exception) {
+          invoke.reject(error.message ?: "The device music index could not be read.")
+        }
       }
     }
   }
@@ -623,6 +846,20 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun backgroundApp(invoke: Invoke) {
     activity.runOnUiThread { activity.moveTaskToBack(true); invoke.resolve() }
+  }
+
+  @Command
+  fun setScreenAwake(invoke: Invoke) {
+    val enabled = invoke.parseArgs(ScreenAwakeArgs::class.java).enabled
+    activity.runOnUiThread {
+      try {
+        if (enabled) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Could not keep the display awake.")
+      }
+    }
   }
 
   private fun requestNotificationPermission() {

@@ -1,0 +1,59 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/prepare-release-env.mjs
+        env:
+          VITE_DISCOVERY_API_BASE_URL: ${{ vars.VITE_DISCOVERY_API_BASE_URL }}
+          VITE_MICHOPLAY_API_URL: ${{ vars.VITE_MICHOPLAY_API_URL }}
+          VITE_MICHOPLAY_WEB_URL: ${{ vars.VITE_MICHOPLAY_WEB_URL }}
+          VITE_MICHOPLAY_APP_SCHEME: ${{ vars.VITE_MICHOPLAY_APP_SCHEME }}
+      - run: npm test
+      - run: npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate backend workspace
+        id: backend
+        run: if [ -f backend/composer.lock ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: shivammathur/setup-php@v2
+        if: steps.backend.outputs.present == 'true'
+        with:
+          php-version: '8.5'
+          extensions: dom, xml, xmlwriter, mbstring, pdo_sqlite
+      - uses: actions/setup-node@v4
+        if: steps.backend.outputs.present == 'true'
+        with:
+          node-version: 22
+      - name: Build backend assets
+        if: steps.backend.outputs.present == 'true'
+        run: npm --prefix backend ci && npm --prefix backend run build
+      - name: Install backend dependencies
+        if: steps.backend.outputs.present == 'true'
+        run: composer install --working-dir=backend --no-interaction --prefer-dist
+      - name: Run backend regression tests
+        if: steps.backend.outputs.present == 'true'
+        working-directory: backend
+        env:
+          APP_KEY: base64:MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+        run: vendor/bin/phpunit

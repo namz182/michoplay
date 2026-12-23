@@ -1,4 +1,4 @@
-import { Heart, Home, ListMusic, Music2 } from "lucide-react";
+import { Heart, Home, ListMusic, Music2, Repeat2 } from "lucide-react";
 import type { PlayerSnapshot, Track, YoutubeDownload, YoutubeSearchResult } from "../lib/api";
 import { stored } from "../lib/storage";
 import { youtubeResultSizeText } from "../lib/youtube-size";
@@ -19,7 +19,7 @@ export const latestReleaseApiUrl =
 export const michoplayGithubUrl = "https://github.com/namz182/michoplay";
 export const michoplayIssueUrl = "https://github.com/namz182/michoplay/issues/new";
 export const michoplayDeveloperUrl = "https://mainza.dev";
-export const michoplayWebsiteUrl = "https://michoplay.mainza.dev/";
+export { michoplayWebsiteUrl } from "../lib/app-links";
 export const youtubeSearchPageSize = 15;
 export const youtubeGlobalInitialResultLimit = youtubeSearchPageSize;
 export const youtubeFolderInitialResultLimit = youtubeSearchPageSize;
@@ -47,6 +47,7 @@ export const navigation: { label: Section; icon: typeof Home }[] = [
   { label: "Songs", icon: Music2 },
   { label: "Playlists", icon: ListMusic },
   { label: "Favorites", icon: Heart },
+  { label: "Replay", icon: Repeat2 },
 ];
 export function defaultVolume() {
   const mobile =
@@ -158,6 +159,7 @@ export function sameYoutubeDownloads(
       return (
         item.id === other.id &&
         item.title === other.title &&
+        item.artist === other.artist &&
         item.url === other.url &&
         item.thumbnail === other.thumbnail &&
         item.isPlaylist === other.isPlaylist &&

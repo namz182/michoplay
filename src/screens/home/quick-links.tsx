@@ -56,6 +56,7 @@ export function HomeQuickLinks({
           </small>
         </span>
       </button>
+
       {onSpotify && (
         <button
           className="home-quick-card home-spotify-link"

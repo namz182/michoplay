@@ -15,6 +15,11 @@ fn open(app: &AppHandle) -> Result<Connection, String> {
         .map_err(|_| "MichoPlay couldn’t create its app storage.".to_owned())?;
     let mut connection = Connection::open(directory.join("app-data.sqlite"))
         .map_err(|_| "MichoPlay’s saved settings could not be opened.".to_owned())?;
+    migrate(&mut connection)?;
+    Ok(connection)
+}
+
+fn migrate(connection: &mut Connection) -> Result<(), String> {
     let version = connection
         .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
         .map_err(|_| "MichoPlay’s saved settings version could not be read.".to_owned())?;
@@ -27,7 +32,10 @@ fn open(app: &AppHandle) -> Result<Connection, String> {
             .map_err(|_| "MichoPlay’s saved settings could not be migrated.".to_owned())?;
         transaction
             .execute_batch(
-                "CREATE TABLE app_data (
+                // Installs that predate `user_version` already carry this table, so the
+                // migration has to tolerate it; otherwise every open fails and no setting
+                // can be read or written.
+                "CREATE TABLE IF NOT EXISTS app_data (
                 key TEXT PRIMARY KEY NOT NULL,
                 value TEXT NOT NULL,
                 updated_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -39,7 +47,7 @@ fn open(app: &AppHandle) -> Result<Connection, String> {
             .commit()
             .map_err(|_| "MichoPlay’s saved settings could not be migrated.".to_owned())?;
     }
-    Ok(connection)
+    Ok(())
 }
 
 #[tauri::command]
@@ -154,6 +162,72 @@ pub(crate) fn toggle_favorite(app: &AppHandle, track_id: u64) -> Result<Vec<u64>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pre-`user_version` installs carry the table with the pragma still at 0; the
+    /// migration has to adopt them instead of failing every open from then on.
+    #[test]
+    fn migrate_adopts_a_legacy_database_that_predates_the_version_pragma() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE app_data (
+                    key TEXT PRIMARY KEY NOT NULL,
+                    value TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+                );",
+            )
+            .unwrap();
+        assert_eq!(
+            connection
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+                .unwrap(),
+            0
+        );
+
+        migrate(&mut connection).expect("legacy database should migrate");
+        assert_eq!(
+            connection
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        // Opens happen constantly; the migration must stay idempotent.
+        migrate(&mut connection).expect("second open should succeed");
+
+        connection
+            .execute(
+                "INSERT INTO app_data(key, value, updated_at) VALUES ('probe', 'saved', unixepoch())
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )
+            .expect("settings should be writable after migration");
+        let saved: String = connection
+            .query_row(
+                "SELECT value FROM app_data WHERE key = 'probe'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(saved, "saved");
+    }
+
+    #[test]
+    fn migrate_creates_the_table_for_a_fresh_database() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection).expect("fresh database should migrate");
+        assert_eq!(
+            connection
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        connection
+            .execute(
+                "INSERT INTO app_data(key, value, updated_at) VALUES ('k', 'v', unixepoch())",
+                [],
+            )
+            .unwrap();
+    }
 
     #[test]
     fn notification_favorite_toggle_persists_both_directions() {

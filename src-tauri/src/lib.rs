@@ -43,8 +43,12 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use walkdir::WalkDir;
 
 mod app_data;
+mod credentials;
+mod cloud_listening;
 #[cfg(not(target_os = "android"))]
 mod captions;
+mod replay;
+mod replay_audio;
 use app_data::{app_data_load, app_data_migrate, app_data_save};
 #[cfg(not(target_os = "android"))]
 use captions::vtt_to_lrc;
@@ -415,6 +419,8 @@ struct Track {
     artist: String,
     album: String,
     release_date: String,
+    #[serde(default)]
+    genre: String,
     duration_ms: u64,
     added_at: u64,
     folder_path: String,
@@ -973,10 +979,13 @@ struct PlayerSnapshot {
 
 #[derive(Default)]
 struct PlayerCore {
+    cloud_listening: cloud_listening::Tracker,
     roots: Vec<PathBuf>,
     tracks: Vec<LibraryTrack>,
     track_indices: HashMap<u64, usize>,
     artwork_by_key: HashMap<String, Arc<Artwork>>,
+    cached_artwork_mimes: HashMap<String, String>,
+    library_loaded: bool,
     storage_dir: PathBuf,
     scan_workers: Option<usize>,
     watch_library: bool,
@@ -986,6 +995,7 @@ struct PlayerCore {
     sink: Option<Sink>,
     output_failed: Arc<AtomicBool>,
     is_playing: bool,
+    replay: replay::Tracker,
     resume_after_interruption: bool,
     #[cfg(any(target_os = "android", test))]
     audio_focus_generation: u64,
@@ -995,6 +1005,8 @@ struct PlayerCore {
     shuffle: bool,
     repeat_mode: String,
     autoplay: bool,
+    /// Collection order captured before shuffling, so turning shuffle off restores it.
+    unshuffled_queue: Vec<u64>,
     priority_queue: Vec<u64>,
     sleep_timer_deadline: Option<SystemTime>,
     sleep_timer_at_track_end: bool,
@@ -1030,6 +1042,7 @@ struct PendingMediaActions {
     actions: Vec<String>,
 }
 
+#[cfg(target_os = "android")]
 #[derive(Deserialize)]
 struct PendingShortcut {
     action: Option<String>,
@@ -1109,21 +1122,11 @@ fn apply_android_media_action(core: &mut PlayerCore, action: &str) -> Result<(),
                 .as_ref()
                 .is_some_and(|sink| sink.get_pos() > Duration::from_secs(3))
             {
-                return core
-                    .sink
-                    .as_ref()
-                    .expect("sink checked above")
-                    .try_seek(Duration::ZERO)
-                    .map_err(|_| "This audio format can’t seek.".to_owned());
+                return core.seek_to(0);
             }
             let index = core.current_queue_index.unwrap_or(0);
             if index == 0 && core.repeat_mode == "off" {
-                return core
-                    .sink
-                    .as_ref()
-                    .ok_or_else(|| "No song is loaded.".to_owned())?
-                    .try_seek(Duration::ZERO)
-                    .map_err(|_| "This audio format can’t seek.".to_owned());
+                return core.seek_to(0);
             }
             core.play_queue_index(if index == 0 {
                 core.queue.len() - 1
@@ -1135,11 +1138,7 @@ fn apply_android_media_action(core: &mut PlayerCore, action: &str) -> Result<(),
             let position = action[5..]
                 .parse::<u64>()
                 .map_err(|_| "Invalid playback position.".to_owned())?;
-            core.sink
-                .as_ref()
-                .ok_or_else(|| "No song is loaded.".to_owned())?
-                .try_seek(Duration::from_millis(position))
-                .map_err(|_| "This audio format can’t seek.".to_owned())
+            core.seek_to(position)
         }
         action if action.starts_with("seek-by:") => {
             let delta = action[8..]
@@ -1156,10 +1155,7 @@ fn apply_android_media_action(core: &mut PlayerCore, action: &str) -> Result<(),
                 .map(|track| track.track.duration_ms)
                 .unwrap_or(0);
             let position = sink.get_pos().as_millis() as i64;
-            sink.try_seek(Duration::from_millis(
-                (position + delta).clamp(0, duration as i64) as u64,
-            ))
-            .map_err(|_| "This audio format can’t seek.".to_owned())
+            core.seek_to((position + delta).clamp(0, duration as i64) as u64)
         }
         _ => Ok(()),
     }
@@ -1303,7 +1299,7 @@ async fn library_open_audio_files(
     }
     let roots_copy = roots.clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&app, &roots_copy, &storage_dir)
+        scan_roots_for_app(&app, &roots_copy, &storage_dir, true)
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -1504,7 +1500,7 @@ fn read_track(path: &Path, id: u64, root: &Path, sidecar: Option<Arc<Artwork>>) 
         .unwrap_or("Unknown track")
         .to_owned();
 
-    let (title, artist, album, release_date, duration_ms) = Probe::open(path)
+    let (title, artist, album, release_date, genre, duration_ms) = Probe::open(path)
         .and_then(|probe| probe.read())
         .map(|tagged| {
             if let Some(picture) = tagged
@@ -1547,6 +1543,7 @@ fn read_track(path: &Path, id: u64, root: &Path, sidecar: Option<Arc<Artwork>>) 
                 })
                 .unwrap_or_default()
                 .to_owned(),
+                get(ItemKey::Genre, ""),
                 props.duration().as_millis().min(u64::MAX as u128) as u64,
             )
         })
@@ -1555,6 +1552,7 @@ fn read_track(path: &Path, id: u64, root: &Path, sidecar: Option<Arc<Artwork>>) 
                 fallback_title,
                 "Unknown artist".to_owned(),
                 "Unknown album".to_owned(),
+                String::new(),
                 String::new(),
                 0,
             )
@@ -1597,6 +1595,7 @@ fn read_track(path: &Path, id: u64, root: &Path, sidecar: Option<Arc<Artwork>>) 
             artist,
             album,
             release_date,
+            genre,
             duration_ms,
             added_at,
             folder_path: parent.to_string_lossy().into_owned(),
@@ -1923,6 +1922,7 @@ fn apply_metadata_edit(track: &mut Track, edit: &TrackMetadataEdit) {
 }
 
 fn load_library_cache(storage_dir: &Path) -> HashMap<String, CachedTrack> {
+    let index_existed = storage_dir.join("library.sqlite").exists();
     let Ok(connection) = open_library_cache(storage_dir) else {
         return HashMap::new();
     };
@@ -1931,7 +1931,7 @@ fn load_library_cache(storage_dir: &Path) -> HashMap<String, CachedTrack> {
             row.get::<_, i64>(0)
         })
         .unwrap_or_default();
-    if row_count == 0 {
+    if row_count == 0 && !index_existed {
         // Import the previous whole-file index once; keep it as a recovery copy.
         if let Ok(_cache_write) = LIBRARY_CACHE_WRITE_LOCK.lock() {
             let legacy_path = storage_dir.join("library-index.json");
@@ -1969,6 +1969,7 @@ fn load_library_cache(storage_dir: &Path) -> HashMap<String, CachedTrack> {
         .filter_map(
             |(path, root_path, file_size, modified_at, track_json, artwork_mime)| {
                 let mut track: Track = serde_json::from_str(&track_json).ok()?;
+                let has_genre = track_json.contains("\"genre\":");
                 if track.path.is_empty() {
                     track.path = path.clone();
                 }
@@ -1977,7 +1978,11 @@ fn load_library_cache(storage_dir: &Path) -> HashMap<String, CachedTrack> {
                     CachedTrack {
                         path,
                         root_path,
-                        file_size: file_size.max(0) as u64,
+                        file_size: if has_genre {
+                            file_size.max(0) as u64
+                        } else {
+                            u64::MAX
+                        },
                         modified_at: modified_at.max(0) as u64,
                         track,
                         artwork_mime,
@@ -2003,7 +2008,7 @@ fn write_library_cache(
         let mut scanned =
             transaction.prepare("INSERT OR IGNORE INTO scan_paths(path) VALUES (?1)")?;
         let mut existing = transaction
-            .prepare("SELECT root_path, file_size, modified_at FROM tracks WHERE path = ?1")?;
+            .prepare("SELECT root_path, file_size, modified_at FROM tracks WHERE path = ?1 AND json_type(track_json, '$.genre') IS NOT NULL")?;
         let mut upsert = transaction.prepare(
             "INSERT INTO tracks(path, root_path, title, artist, album, folder_path, file_size, modified_at, track_json, artwork_mime)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -2076,10 +2081,76 @@ fn write_library_cache(
     transaction.commit()
 }
 
+/// What the device's audio index looked like when the last full scan finished.
+/// Watchers only live as long as the process, so this is what lets a cold start
+/// tell "nothing changed while we were closed" from "we have no idea".
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanFingerprint {
+    roots: Vec<String>,
+    #[serde(default)]
+    newest_modified_seconds: u64,
+    #[serde(default)]
+    count: u64,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AudioIndexFingerprint {
+    newest_modified_seconds: u64,
+    count: u64,
+}
+
+fn scan_fingerprint_path(storage_dir: &Path) -> PathBuf {
+    storage_dir.join("scan-fingerprint.json")
+}
+
+fn read_scan_fingerprint(storage_dir: &Path) -> Option<ScanFingerprint> {
+    let bytes = fs::read(scan_fingerprint_path(storage_dir)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_scan_fingerprint(storage_dir: &Path, fingerprint: &ScanFingerprint) {
+    let Ok(bytes) = serde_json::to_vec(fingerprint) else {
+        return;
+    };
+    let destination = scan_fingerprint_path(storage_dir);
+    let temporary = destination.with_extension("json.tmp");
+    if fs::write(&temporary, bytes).is_ok() {
+        let _ = fs::rename(&temporary, &destination).or_else(|_| {
+            let _ = fs::remove_file(&destination);
+            fs::rename(&temporary, &destination)
+        });
+    }
+}
+
+/// Asks Android for its audio-index fingerprint. `None` means "could not tell",
+/// which always falls through to a real scan.
+#[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+fn device_audio_fingerprint(app: &AppHandle) -> Option<(u64, u64)> {
+    #[cfg(target_os = "android")]
+    {
+        let plugin = app
+            .state::<MediaBridge>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|bridge| bridge.clone())?;
+        let reading = plugin
+            .run_mobile_plugin::<AudioIndexFingerprint>("audioIndexFingerprint", ())
+            .ok()?;
+        Some((reading.newest_modified_seconds, reading.count))
+    }
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
 fn scan_roots_for_app(
     app: &AppHandle,
     roots: &[PathBuf],
     storage_dir: &Path,
+    force: bool,
 ) -> Result<Vec<LibraryTrack>, String> {
     LIBRARY_SCAN_CANCELLED.store(false, Ordering::Relaxed);
     let emit_progress = |phase: &str, processed: usize, total: usize| {
@@ -2100,7 +2171,20 @@ fn scan_roots_for_app(
         .map(|config| config.watch_library)
         .unwrap_or(true);
     let watcher_was_ready = watch_enabled && ensure_library_watchers(&canonical_roots, storage_dir);
-    if watcher_was_ready && !has_dirty_roots(&canonical_roots) {
+    let root_keys = canonical_roots
+        .iter()
+        .map(|root| root.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    // The device index is authoritative across restarts; the watcher only covers this run.
+    let device_fingerprint = device_audio_fingerprint(app);
+    let index_unchanged = device_fingerprint.is_some_and(|(newest, count)| {
+        read_scan_fingerprint(storage_dir).is_some_and(|saved| {
+            saved.newest_modified_seconds == newest
+                && saved.count == count
+                && saved.roots == root_keys
+        })
+    });
+    if !force && (watcher_was_ready || index_unchanged) && !has_dirty_roots(&canonical_roots) {
         if let Some(cached_tracks) = cached_tracks_for_roots(storage_dir, &canonical_roots) {
             if !has_dirty_roots(&canonical_roots) {
                 emit_progress(
@@ -2118,6 +2202,21 @@ fn scan_roots_for_app(
     }
     clear_dirty_roots(&canonical_roots);
     let result = scan_roots_with_progress(roots, storage_dir, emit_progress);
+    // Only a clean scan may vouch for the cache on the next cold start, and it records
+    // the reading taken *before* the walk: anything that changed while it ran stays
+    // unaccounted for, so the next launch rescans rather than trusting a partial result.
+    if result.is_ok() && !LIBRARY_SCAN_CANCELLED.load(Ordering::Relaxed) {
+        if let Some((newest_modified_seconds, count)) = device_fingerprint {
+            write_scan_fingerprint(
+                storage_dir,
+                &ScanFingerprint {
+                    roots: root_keys,
+                    newest_modified_seconds,
+                    count,
+                },
+            );
+        }
+    }
     let phase = if LIBRARY_SCAN_CANCELLED.load(Ordering::Relaxed) {
         "Cancelled"
     } else if result.is_ok() {
@@ -2197,7 +2296,7 @@ fn clear_dirty_roots(roots: &[PathBuf]) {
 
 fn cached_tracks_for_roots(storage_dir: &Path, roots: &[PathBuf]) -> Option<Vec<LibraryTrack>> {
     let cached = load_library_cache(storage_dir);
-    if cached.is_empty() {
+    if cached.is_empty() || cached.values().any(|entry| entry.file_size == u64::MAX) {
         return None;
     }
     let expected_roots = roots
@@ -2562,7 +2661,45 @@ impl PlayerCore {
         Ok(())
     }
 
+    fn seek_to(&mut self, position_ms: u64) -> Result<(), String> {
+        self.track_listening();
+        let duration = self
+            .current_queue_index
+            .and_then(|i| self.queue.get(i))
+            .and_then(|id| self.track_indices.get(id))
+            .map(|i| self.tracks[*i].track.duration_ms)
+            .unwrap_or(0);
+        let position_ms = if duration > 0 {
+            position_ms.min(duration)
+        } else {
+            position_ms
+        };
+        self.sink
+            .as_ref()
+            .ok_or_else(|| "No song is loaded.".to_owned())?
+            .try_seek(Duration::from_millis(position_ms))
+            .map_err(|_| "This audio format can’t seek.".to_owned())?;
+        self.replay.rebase(position_ms);
+        self.cloud_listening.rebase(position_ms);
+        Ok(())
+    }
+
+    fn track_listening(&mut self) {
+        let position = self
+            .sink
+            .as_ref()
+            .map(|sink| sink.get_pos().as_millis() as u64)
+            .unwrap_or(0);
+        let ended = self.is_playing && self.sink.as_ref().is_some_and(Sink::empty);
+        self.replay.observe(position, self.is_playing, ended);
+        self.cloud_listening.observe(position, self.is_playing, ended);
+        if ended {
+            self.replay.finish(true);
+        }
+    }
+
     fn set_playing(&mut self, playing: bool) -> Result<(), String> {
+        self.track_listening();
         self.discard_failed_output();
         self.resume_after_interruption = false;
         if !playing {
@@ -2593,6 +2730,13 @@ impl PlayerCore {
             sink.play();
         }
         self.is_playing = true;
+        let pos = self
+            .sink
+            .as_ref()
+            .map(|sink| sink.get_pos().as_millis() as u64)
+            .unwrap_or(0);
+        self.replay.rebase(pos);
+        self.cloud_listening.rebase(pos);
         Ok(())
     }
 
@@ -2659,13 +2803,7 @@ impl PlayerCore {
         Ok(())
     }
 
-    fn replace_library(&mut self, roots: Vec<PathBuf>, tracks: Vec<LibraryTrack>) -> Vec<Track> {
-        let views = tracks.iter().map(|track| track.track.clone()).collect();
-        let current_id = self
-            .current_queue_index
-            .and_then(|index| self.queue.get(index))
-            .copied();
-        self.roots = roots;
+    fn install_library_tracks(&mut self, tracks: Vec<LibraryTrack>) {
         self.tracks = tracks;
         self.track_indices = self
             .tracks
@@ -2674,6 +2812,7 @@ impl PlayerCore {
             .map(|(index, track)| (track.track.id, index))
             .collect();
         self.artwork_by_key.clear();
+        self.cached_artwork_mimes.clear();
         for track in &self.tracks {
             if let (Some(key), Some(artwork)) = (&track.track.artwork_key, &track.artwork) {
                 self.artwork_by_key
@@ -2681,6 +2820,49 @@ impl PlayerCore {
                     .or_insert_with(|| artwork.clone());
             }
         }
+        self.library_loaded = true;
+    }
+
+    fn hydrate_cached_library(&mut self, entries: Vec<CachedTrack>) -> Vec<Track> {
+        // A scan or an import may already have installed newer data while the cache was read.
+        if !self.library_loaded {
+            let mut artwork_mimes = HashMap::new();
+            let tracks = entries
+                .into_iter()
+                .map(|entry| {
+                    if let (Some(key), Some(mime)) = (&entry.track.artwork_key, entry.artwork_mime) {
+                        artwork_mimes.insert(key.clone(), mime);
+                    }
+                    LibraryTrack {
+                        track: entry.track,
+                        path: PathBuf::from(entry.path),
+                        artwork: None,
+                    }
+                })
+                .collect();
+            self.install_library_tracks(tracks);
+            self.cached_artwork_mimes = artwork_mimes;
+        }
+        self.tracks.iter().map(|track| track.track.clone()).collect()
+    }
+
+    fn cached_artwork_path(&self, key: &str) -> Option<(PathBuf, String)> {
+        let mime = self.cached_artwork_mimes.get(key)?;
+        Some((
+            artwork_cache_path(&self.storage_dir, key, mime),
+            mime.clone(),
+        ))
+    }
+
+    fn replace_library(&mut self, roots: Vec<PathBuf>, tracks: Vec<LibraryTrack>) -> Vec<Track> {
+        self.track_listening();
+        let views = tracks.iter().map(|track| track.track.clone()).collect();
+        let current_id = self
+            .current_queue_index
+            .and_then(|index| self.queue.get(index))
+            .copied();
+        self.roots = roots;
+        self.install_library_tracks(tracks);
         let valid = self
             .tracks
             .iter()
@@ -2701,21 +2883,28 @@ impl PlayerCore {
                 scan_workers: self.scan_workers,
                 watch_library: self.watch_library,
             };
-            if let (Ok(bytes), Ok(())) = (
-                serde_json::to_vec(&config),
-                fs::create_dir_all(&self.storage_dir),
-            ) {
-                let temporary = self.storage_dir.join("config.json.tmp");
-                let destination = self.storage_dir.join("config.json");
-                if fs::write(&temporary, bytes).is_ok() {
-                    let _ = fs::rename(&temporary, &destination).or_else(|_| {
-                        let _ = fs::remove_file(&destination);
-                        fs::rename(&temporary, &destination)
-                    });
-                }
+            // The player mutex is held here, and every transport command plus the
+            // state poll queue behind it. Disk writes do not belong in that window.
+            if let Ok(bytes) = serde_json::to_vec(&config) {
+                let storage_dir = self.storage_dir.clone();
+                std::thread::spawn(move || {
+                    if fs::create_dir_all(&storage_dir).is_err() {
+                        return;
+                    }
+                    let temporary = storage_dir.join("config.json.tmp");
+                    let destination = storage_dir.join("config.json");
+                    if fs::write(&temporary, bytes).is_ok() {
+                        let _ = fs::rename(&temporary, &destination).or_else(|_| {
+                            let _ = fs::remove_file(&destination);
+                            fs::rename(&temporary, &destination)
+                        });
+                    }
+                });
             }
         }
         if self.current_queue_index.is_none() {
+            self.replay.finish(false);
+            self.cloud_listening.finish();
             self.resume_after_interruption = false;
             self.is_playing = false;
             if let Some(sink) = &self.sink {
@@ -2726,6 +2915,10 @@ impl PlayerCore {
     }
 
     fn shuffle_upcoming(&mut self) {
+        // Remember the collection order once, so repeated shuffles still unwind to it.
+        if self.unshuffled_queue.is_empty() {
+            self.unshuffled_queue = self.queue.clone();
+        }
         let start = self
             .current_queue_index
             .map(|index| index + 1)
@@ -2757,6 +2950,36 @@ impl PlayerCore {
         self.priority_queue.clear();
     }
 
+    /// Puts the queue back in collection order, leaving the current song playing.
+    fn restore_queue_order(&mut self) {
+        let remembered = std::mem::take(&mut self.unshuffled_queue);
+        if remembered.is_empty() {
+            return;
+        }
+        let current_id = self
+            .current_queue_index
+            .and_then(|index| self.queue.get(index))
+            .copied();
+        let queued = self.queue.iter().copied().collect::<HashSet<_>>();
+        let mut restored = remembered
+            .into_iter()
+            .filter(|id| queued.contains(id))
+            .collect::<Vec<_>>();
+        // Songs queued after the shuffle started keep their current relative order.
+        let restored_set = restored.iter().copied().collect::<HashSet<_>>();
+        let added = self
+            .queue
+            .iter()
+            .copied()
+            .filter(|id| !restored_set.contains(id))
+            .collect::<Vec<_>>();
+        restored.extend(added);
+        self.queue = restored;
+        self.current_queue_index =
+            current_id.and_then(|id| self.queue.iter().position(|queued| *queued == id));
+        self.priority_queue.clear();
+    }
+
     fn next_index(&self, current: usize) -> Option<usize> {
         if let Some(id) = self.priority_queue.first() {
             if let Some(index) = self.queue.iter().position(|queued| queued == id) {
@@ -2770,6 +2993,25 @@ impl PlayerCore {
         } else {
             None
         }
+    }
+
+    /// The song that should take over when `removed` leaves the queue mid-playback.
+    fn next_track_after(&self, index: usize, removed: u64) -> Option<u64> {
+        if let Some(id) = self
+            .priority_queue
+            .iter()
+            .find(|id| **id != removed && self.queue.contains(id))
+        {
+            return Some(*id);
+        }
+        let total = self.queue.len();
+        (1..=total)
+            .filter_map(|step| match index + step {
+                position if position < total => self.queue.get(position).copied(),
+                position if self.repeat_mode == "all" => self.queue.get(position - total).copied(),
+                _ => None,
+            })
+            .find(|id| *id != removed)
     }
 
     fn remove_unplayable_queue_item(&mut self, index: usize) {
@@ -2796,6 +3038,9 @@ impl PlayerCore {
                 None => None,
             };
             let Some(next) = next else {
+                self.track_listening();
+                self.replay.finish(false);
+            self.cloud_listening.finish();
                 self.is_playing = false;
                 if let Some(sink) = &self.sink {
                     sink.stop();
@@ -2827,6 +3072,10 @@ impl PlayerCore {
     }
 
     fn play_queue_index(&mut self, queue_index: usize) -> Result<(), String> {
+        self.load_queue_index(queue_index, true)
+    }
+
+    fn load_queue_index(&mut self, queue_index: usize, playing: bool) -> Result<(), String> {
         self.discard_failed_output();
         let track_id = *self
             .queue
@@ -2844,7 +3093,9 @@ impl PlayerCore {
                 .unwrap_or(0);
         }
 
-        self.ensure_playback_focus()?;
+        if playing {
+            self.ensure_playback_focus()?;
+        }
         if self.output.is_none() {
             let output_failed = self.output_failed.clone();
             self.output = Some(
@@ -2866,6 +3117,11 @@ impl PlayerCore {
             sink.set_volume(self.volume.clamp(0.0, 1.0));
             self.sink = Some(sink);
         }
+        self.track_listening();
+        self.replay.finish(false);
+            self.cloud_listening.finish();
+        self.replay.start(&self.tracks[track_index].track);
+        self.cloud_listening.start(&self.tracks[track_index].track, 0);
         let sink = self.sink.as_ref().expect("sink initialized");
         sink.clear();
         self.audio_amplitude
@@ -2873,6 +3129,7 @@ impl PlayerCore {
         for band in self.visualizer_bands.iter() {
             band.store(0.0_f32.to_bits(), Ordering::Relaxed);
         }
+        sink.pause();
         sink.append(AmplitudeSource::new(
             SpectrumSource::new(
                 EqualizerSource::new(
@@ -2884,7 +3141,9 @@ impl PlayerCore {
             ),
             self.audio_amplitude.clone(),
         ));
-        sink.play();
+        if playing {
+            sink.play();
+        }
         self.resume_after_interruption = false;
         self.current_queue_index = Some(queue_index);
         let upcoming = self
@@ -2894,7 +3153,7 @@ impl PlayerCore {
             .copied()
             .collect::<HashSet<_>>();
         self.priority_queue.retain(|id| upcoming.contains(id));
-        self.is_playing = true;
+        self.is_playing = playing;
         Ok(())
     }
 
@@ -2915,6 +3174,7 @@ impl PlayerCore {
     }
 
     fn snapshot(&mut self) -> PlayerSnapshot {
+        self.track_listening();
         self.discard_failed_output();
         let track_ended = self.is_playing && self.sink.as_ref().is_some_and(Sink::empty);
         let timer_expired = self
@@ -3020,7 +3280,7 @@ async fn library_scan_folder(
     }
     let scan_roots_copy = roots.clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&app, &scan_roots_copy, &storage_dir)
+        scan_roots_for_app(&app, &scan_roots_copy, &storage_dir, true)
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -3158,7 +3418,7 @@ async fn library_import_and_play_audio_files(
     }
     let roots_to_scan = roots.clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&scan_app, &roots_to_scan, &storage_dir)
+        scan_roots_for_app(&scan_app, &roots_to_scan, &storage_dir, true)
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -3873,6 +4133,40 @@ async fn library_discover_music_folders(
 }
 
 #[tauri::command]
+async fn media_share_replay_image(
+    data_base64: String,
+    title: String,
+    text: String,
+    bridge: State<'_, MediaBridge>,
+) -> Result<(), String> {
+    use base64::Engine;
+    if data_base64.len() > 16 * 1024 * 1024 || title.len() > 200 || text.len() > 16_000 {
+        return Err("This Replay image is too large to share.".to_owned());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&data_base64)
+        .map_err(|_| "The Replay image could not be read.".to_owned())?;
+    if bytes.len() > 12 * 1024 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("Choose a valid Replay PNG image.".to_owned());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let plugin = android_media_plugin(&bridge)?;
+        let _: serde_json::Value = call_android_media(
+            plugin,
+            "shareReplayImage",
+            serde_json::json!({ "dataBase64": data_base64, "title": title, "text": text, "url": "https://michoplay.mainza.dev/" }),
+        ).await?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (bridge, title, text);
+        Err("Use Save image and Copy app link to share from this device.".to_owned())
+    }
+}
+
+#[tauri::command]
 async fn media_share_text(
     title: String,
     text: String,
@@ -4303,6 +4597,25 @@ async fn native_background_app(bridge: State<'_, MediaBridge>) -> Result<(), Str
 }
 
 #[tauri::command]
+async fn screen_awake_set(enabled: bool, bridge: State<'_, MediaBridge>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _: serde_json::Value = call_android_media(
+            android_media_plugin(&bridge)?,
+            "setScreenAwake",
+            serde_json::json!({ "enabled": enabled }),
+        )
+        .await?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (enabled, bridge);
+        Ok(())
+    }
+}
+
+#[tauri::command]
 async fn native_haptic(style: String, bridge: State<'_, MediaBridge>) -> Result<(), String> {
     if !matches!(style.as_str(), "click" | "tick" | "confirm" | "dismiss") {
         return Err("Unsupported haptic feedback style.".to_owned());
@@ -4346,7 +4659,7 @@ fn spotify_json_from_script(script: &str) -> Option<serde_json::Value> {
 fn spotify_client_version_from_html(html: &str) -> Option<String> {
     let marker = "id=\"appServerConfig\"";
     let marker_start = html.find(marker)?;
-    let tag_start = html[..marker_start].rfind("<script")?;
+    let _tag_start = html[..marker_start].rfind("<script")?;
     let tag_end = marker_start + marker.len() + html[marker_start + marker.len()..].find('>')?;
     let script_end = tag_end + 1 + html[tag_end + 1..].find("</script>")?;
     spotify_json_from_script(&html[tag_end + 1..script_end])?
@@ -5847,7 +6160,7 @@ async fn library_remove_folder(
     roots.retain(|root| root != &target);
     let roots_to_scan = roots.clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&app, &roots_to_scan, &storage_dir)
+        scan_roots_for_app(&app, &roots_to_scan, &storage_dir, true)
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -5861,6 +6174,7 @@ async fn library_remove_folder(
 #[tauri::command]
 async fn library_refresh(
     folders: Vec<String>,
+    force: Option<bool>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<Vec<Track>, String> {
@@ -5883,7 +6197,7 @@ async fn library_refresh(
         .storage_dir
         .clone();
     let tracks = tauri::async_runtime::spawn_blocking(move || {
-        scan_roots_for_app(&app, &roots_to_scan, &storage_dir)
+        scan_roots_for_app(&app, &roots_to_scan, &storage_dir, force.unwrap_or(false))
     })
     .await
     .map_err(|_| "The library scan could not be completed.".to_owned())??;
@@ -5914,8 +6228,7 @@ fn library_saved_roots(state: State<'_, AppState>) -> Result<Vec<String>, String
         .collect())
 }
 
-#[cfg_attr(target_os = "android", tauri::command(async))]
-#[cfg_attr(not(target_os = "android"), tauri::command)]
+#[tauri::command(async)]
 fn library_cached_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
     let storage_dir = state
         .0
@@ -5923,53 +6236,18 @@ fn library_cached_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, Strin
         .map_err(|_| "The library is unavailable.".to_owned())?
         .storage_dir
         .clone();
-    if !storage_dir.join("library.sqlite").exists() {
-        if let Ok(bytes) = fs::read(storage_dir.join("library-index.json")) {
-            if let Ok(entries) = serde_json::from_slice::<Vec<CachedTrack>>(&bytes) {
-                let roots = entries
-                    .iter()
-                    .map(|entry| PathBuf::from(&entry.root_path))
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                let _ = write_library_cache(&storage_dir, &entries, &roots);
-                return Ok(entries
-                    .into_iter()
-                    .map(|entry| {
-                        let mut track = entry.track;
-                        if track.path.is_empty() {
-                            track.path = entry.path;
-                        }
-                        track
-                    })
-                    .collect());
-            }
-        }
-        return Ok(Vec::new());
+    if storage_dir.as_os_str().is_empty() {
+        return Err("The saved library is unavailable.".to_owned());
     }
-    let connection = Connection::open(storage_dir.join("library.sqlite"))
-        .map_err(|_| "MichoPlay’s saved library index could not be opened.".to_owned())?;
-    let mut statement = connection
-        .prepare("SELECT path, track_json FROM tracks ORDER BY path")
-        .map_err(|_| "MichoPlay’s saved library index could not be read.".to_owned())?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|_| "MichoPlay’s saved library index could not be read.".to_owned())?;
-    rows.map(|row| {
-        row.map_err(|_| "MichoPlay’s saved library index could not be read.".to_owned())
-            .and_then(|(path, json)| {
-                let mut track: Track = serde_json::from_str(&json).map_err(|_| {
-                    "MichoPlay’s saved library index contains invalid data.".to_owned()
-                })?;
-                if track.path.is_empty() {
-                    track.path = path;
-                }
-                Ok(track)
-            })
-    })
-    .collect()
+    let mut entries = load_library_cache(&storage_dir)
+        .into_values()
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut core = state
+        .0
+        .lock()
+        .map_err(|_| "The library is unavailable.".to_owned())?;
+    Ok(core.hydrate_cached_library(entries))
 }
 
 #[derive(Clone, Deserialize)]
@@ -6048,7 +6326,13 @@ async fn library_update_track_metadata(
     }
     let root = PathBuf::from(&existing.track.root_path);
     let previous_added_at = existing.track.added_at;
-    let previous_artwork = existing.artwork.clone();
+    let previous_artwork = existing.artwork.clone().or_else(|| {
+        let (path, mime) = core.cached_artwork_path(existing.track.artwork_key.as_deref()?)?;
+        Some(Arc::new(Artwork {
+            mime,
+            data: fs::read(path).ok()?,
+        }))
+    });
     let mut tagged = Probe::open(&path)
         .and_then(|probe| probe.read())
         .map_err(|error| format!("Could not read song metadata: {error}"))?;
@@ -6119,7 +6403,9 @@ async fn library_update_track_metadata(
     let mut refreshed = if saved_to_file {
         read_track(&path, track_id, &root, previous_artwork)
     } else {
-        existing.clone()
+        let mut cached = existing.clone();
+        cached.artwork = previous_artwork;
+        cached
     };
     if !saved_to_file {
         apply_metadata_edit(&mut refreshed.track, &metadata);
@@ -6243,11 +6529,17 @@ async fn library_delete_track(
         .0
         .lock()
         .map_err(|_| "The library is unavailable.".to_owned())?;
-    let playing_track = core
-        .current_queue_index
+    let playing_index = core.current_queue_index;
+    let playing_track = playing_index
         .and_then(|index| core.queue.get(index))
         .copied();
-    if playing_track == Some(track_id) {
+    // Deleting the current song hands playback to the rest of the queue.
+    let successor = if playing_track == Some(track_id) {
+        let resume = core.is_playing;
+        let successor = playing_index.and_then(|index| core.next_track_after(index, track_id));
+        core.track_listening();
+        core.replay.finish(false);
+        core.cloud_listening.finish();
         if let Some(sink) = core.sink.take() {
             sink.stop();
         }
@@ -6255,8 +6547,20 @@ async fn library_delete_track(
         core.is_playing = false;
         core.resume_after_interruption = false;
         core.current_queue_index = None;
+        successor.map(|id| (id, resume))
+    } else {
+        None
+    };
+    let views = core.replace_library(roots, tracks);
+    if let Some((id, resume)) = successor {
+        if let Some(index) = core.queue.iter().position(|queued| *queued == id) {
+            // A broken successor should not block the delete from reporting success.
+            if core.play_queue_index(index).is_ok() && !resume {
+                let _ = core.set_playing(false);
+            }
+        }
     }
-    Ok(core.replace_library(roots, tracks))
+    Ok(views)
 }
 
 #[cfg_attr(target_os = "android", tauri::command(async))]
@@ -6279,20 +6583,32 @@ fn player_queue_add(track_id: u64, state: State<'_, AppState>) -> Result<(), Str
     core.queue_add(track_id)
 }
 
-#[cfg_attr(target_os = "android", tauri::command(async))]
-#[cfg_attr(not(target_os = "android"), tauri::command)]
+#[tauri::command(async)]
 fn library_artwork(
     artwork_key: String,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
-    let art = state
-        .0
-        .lock()
-        .map_err(|_| "The library is unavailable.".to_owned())?
-        .artwork_by_key
-        .get(&artwork_key)
-        .cloned();
-    Ok(art.map(|art| format!("data:{};base64,{}", art.mime, STANDARD.encode(&art.data))))
+    let (art, cached) = {
+        let core = state
+            .0
+            .lock()
+            .map_err(|_| "The library is unavailable.".to_owned())?;
+        (
+            core.artwork_by_key.get(&artwork_key).cloned(),
+            core.cached_artwork_path(&artwork_key),
+        )
+    };
+    if let Some(art) = art {
+        return Ok(Some(format!(
+            "data:{};base64,{}",
+            art.mime,
+            STANDARD.encode(&art.data)
+        )));
+    }
+    // Read saved artwork only for visible tracks, outside the playback lock.
+    Ok(cached.and_then(|(path, mime)| {
+        fs::read(path).ok().map(|data| format!("data:{mime};base64,{}", STANDARD.encode(data)))
+    }))
 }
 
 #[cfg_attr(target_os = "android", tauri::command(async))]
@@ -6300,12 +6616,17 @@ fn library_artwork(
 fn player_play_collection(
     track_ids: Vec<u64>,
     start_id: u64,
+    restore_position_ms: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let mut core = state
         .0
         .lock()
         .map_err(|_| "The player is unavailable.".to_owned())?;
+    // A user-initiated play during startup takes precedence over restoring an old session.
+    if restore_position_ms.is_some() && !core.queue.is_empty() {
+        return Ok(());
+    }
     if track_ids.is_empty() || track_ids.len() > core.tracks.len() {
         return Err("Choose songs from your library.".to_owned());
     }
@@ -6322,10 +6643,15 @@ fn player_play_collection(
         .ok_or_else(|| "Choose a song in this collection.".to_owned())?;
     let previous_queue = std::mem::replace(&mut core.queue, track_ids);
     let previous_priority_queue = std::mem::take(&mut core.priority_queue);
-    if let Err(error) = core.play_queue_index(start) {
+    let previous_unshuffled_queue = std::mem::take(&mut core.unshuffled_queue);
+    if let Err(error) = core.load_queue_index(start, restore_position_ms.is_none()) {
         core.queue = previous_queue;
         core.priority_queue = previous_priority_queue;
+        core.unshuffled_queue = previous_unshuffled_queue;
         return Err(error);
+    }
+    if let Some(position) = restore_position_ms.filter(|position| *position > 0) {
+        let _ = core.seek_to(position);
     }
     if core.shuffle {
         core.shuffle_upcoming();
@@ -6437,6 +6763,7 @@ fn player_previous(state: State<'_, AppState>) -> Result<(), String> {
         .0
         .lock()
         .map_err(|_| "The player is unavailable.".to_owned())?;
+    core.track_listening();
     if core.queue.is_empty() {
         return Err("Add a music folder first.".to_owned());
     }
@@ -6448,21 +6775,11 @@ fn player_previous(state: State<'_, AppState>) -> Result<(), String> {
         .as_ref()
         .is_some_and(|sink| sink.get_pos() > Duration::from_secs(3))
     {
-        core.sink
-            .as_ref()
-            .expect("sink exists")
-            .try_seek(Duration::ZERO)
-            .map_err(|_| "This audio format can’t seek.".to_owned())?;
-        return Ok(());
+        return core.seek_to(0);
     }
     let index = core.current_queue_index.unwrap_or(0);
     if index == 0 && core.repeat_mode == "off" {
-        core.sink
-            .as_ref()
-            .expect("sink exists")
-            .try_seek(Duration::ZERO)
-            .map_err(|_| "This audio format can’t seek.".to_owned())?;
-        return Ok(());
+        return core.seek_to(0);
     }
     let previous = if index == 0 {
         core.queue.len() - 1
@@ -6479,7 +6796,9 @@ fn player_toggle_shuffle(state: State<'_, AppState>) -> Result<(), String> {
         .0
         .lock()
         .map_err(|_| "The player is unavailable.".to_owned())?;
-    if !core.shuffle {
+    if core.shuffle {
+        core.restore_queue_order();
+    } else {
         core.shuffle_upcoming();
     }
     core.shuffle = !core.shuffle;
@@ -6504,16 +6823,11 @@ fn player_toggle_repeat(state: State<'_, AppState>) -> Result<(), String> {
 #[cfg_attr(target_os = "android", tauri::command(async))]
 #[cfg_attr(not(target_os = "android"), tauri::command)]
 fn player_seek(position_ms: u64, state: State<'_, AppState>) -> Result<(), String> {
-    let core = state
+    let mut core = state
         .0
         .lock()
         .map_err(|_| "The player is unavailable.".to_owned())?;
-    let sink = core
-        .sink
-        .as_ref()
-        .ok_or_else(|| "No song is loaded.".to_owned())?;
-    sink.try_seek(Duration::from_millis(position_ms))
-        .map_err(|_| "This audio format can’t seek.".to_owned())
+    core.seek_to(position_ms)
 }
 
 #[cfg_attr(target_os = "android", tauri::command(async))]
@@ -6643,6 +6957,8 @@ pub fn run() {
         .manage(YoutubeDownloadState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_http::init())
         .manage(MediaBridge(Mutex::new(None)))
         .plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("michoplay-media")
@@ -6665,6 +6981,14 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            // Linux does not register configured deep-link schemes during development.
+            // Registering here lets the OS deliver Google OAuth callbacks in `tauri dev`.
+            #[cfg(target_os = "linux")]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                app.deep_link().register_all()?;
+            }
+
             // Desktop keeps the user-visible config at ~/.michoplay. Android and iOS
             // must use their app-local data directories because their home path may
             // resolve to shared storage that the app cannot write under scoped storage.
@@ -6679,6 +7003,14 @@ pub fn run() {
                 }
             };
             fs::create_dir_all(&storage_dir)?;
+            // An unavailable analytics database must never prevent music playback.
+            let _ = replay::initialize(app.handle(), &storage_dir);
+            let _ = cloud_listening::initialize(app.handle(), &storage_dir);
+            let clock = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(500));
+                if let Ok(mut core) = clock.state::<AppState>().0.lock() { core.snapshot(); }
+            });
             #[cfg(not(target_os = "android"))]
             {
                 let downloads_path = storage_dir.join("downloads.json");
@@ -6882,6 +7214,11 @@ pub fn run() {
                                         let artwork = track.track.artwork_key.as_ref()
                                             .zip(track.artwork.as_ref())
                                             .map(|(key, art)| (artwork_cache_path(&core.storage_dir, key, &art.mime), art.clone()));
+                                        let cached_path = track.track.artwork_key.as_deref()
+                                            .and_then(|key| core.cached_artwork_path(key))
+                                            .map(|(path, _)| path);
+                                        let artwork_path = artwork.as_ref().map(|(path, _)| path.as_path())
+                                            .or(cached_path.as_deref());
                                         let payload = serde_json::json!({
                                             "title": track.track.title,
                                             "artist": track.track.artist,
@@ -6892,7 +7229,7 @@ pub fn run() {
                                             "focusGeneration": core.audio_focus_generation,
                                             "durationMs": snapshot.duration_ms,
                                             "positionMs": snapshot.position_ms,
-                                            "artworkPath": artwork.as_ref().map(|(path, _)| path.to_string_lossy()),
+                                            "artworkPath": artwork_path.map(|path| path.to_string_lossy()),
                                         });
                                         (payload, artwork)
                                     })
@@ -6958,6 +7295,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            replay_audio::replay_audio_excerpt,
+            replay::replay_get,
+            replay::replay_set_tracking,
+            replay::replay_clear,
+            replay::replay_save_export,
             library_import_audio_files,
             library_import_and_play_audio_files,
             library_import_directory,
@@ -6965,11 +7307,13 @@ pub fn run() {
             library_discover_music_folders,
             library_pick_audio_files,
             media_share_text,
+            media_share_replay_image,
             youtube_music_directory,
             youtube_search,
             spotify_public_metadata,
             spotify_playlist_songs_page,
             native_player_sheet,
+            screen_awake_set,
             native_haptic,
             native_background_app,
             youtube_downloads_state,
@@ -6991,6 +7335,11 @@ pub fn run() {
             app_data_load,
             app_data_migrate,
             app_data_save,
+            credentials::credential_load,
+            credentials::credential_save,
+            cloud_listening::listening_set_context,
+            cloud_listening::listening_pending,
+            cloud_listening::listening_acknowledge,
             library_cached_tracks,
             library_update_track_metadata,
             library_delete_track,
@@ -7023,8 +7372,17 @@ pub fn run() {
             media_update,
             media_stop
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MichoPlay");
+        .build(tauri::generate_context!())
+        .expect("error while preparing MichoPlay")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                if let Ok(mut core) = app.state::<AppState>().0.lock() {
+                    core.track_listening();
+                    core.cloud_listening.finish();
+                    core.replay.flush_on_exit();
+                }
+            }
+        });
 }
 
 #[cfg(test)]
@@ -7253,6 +7611,7 @@ mod tests {
                     artist: "Artist".into(),
                     album: "Album".into(),
                     release_date: String::new(),
+                    genre: String::new(),
                     duration_ms: 1000,
                     added_at: id,
                     folder_path: "/music".into(),
@@ -7371,6 +7730,55 @@ mod tests {
     }
 
     #[test]
+    fn shuffle_reorders_upcoming_songs_and_unwinds_to_collection_order() {
+        let mut core = library();
+        core.shuffle_upcoming();
+        core.shuffle = true;
+        assert_eq!(core.queue[0], 1, "the playing song keeps its position");
+        assert_ne!(core.queue, vec![1, 2, 3, 4], "upcoming songs are reordered");
+        assert_eq!(
+            core.queue.iter().copied().collect::<HashSet<_>>(),
+            HashSet::from([1, 2, 3, 4]),
+        );
+
+        // A second shuffle still unwinds to the original collection order.
+        core.shuffle_upcoming();
+        core.restore_queue_order();
+        core.shuffle = false;
+        assert_eq!(core.queue, vec![1, 2, 3, 4]);
+        assert_eq!(core.current_queue_index, Some(0));
+    }
+
+    #[test]
+    fn restoring_order_follows_the_current_song_and_keeps_later_additions() {
+        let mut core = library();
+        core.current_queue_index = Some(0);
+        // Song 4 was queued after shuffling, so it is not part of the collection order.
+        core.queue = vec![2, 4, 3, 1];
+        core.unshuffled_queue = vec![1, 2, 3];
+        core.queue_remove(2).unwrap();
+        assert_eq!(core.queue, vec![2, 4, 3]);
+        core.restore_queue_order();
+        assert_eq!(core.queue, vec![2, 3, 4]);
+        assert_eq!(core.current_queue_index, Some(0), "song 2 is still playing");
+        assert!(core.unshuffled_queue.is_empty());
+    }
+
+    #[test]
+    fn next_track_after_skips_the_removed_song() {
+        let mut core = library();
+        assert_eq!(core.next_track_after(0, 1), Some(2));
+        assert_eq!(core.next_track_after(3, 4), None, "repeat is off");
+        core.repeat_mode = "all".to_owned();
+        assert_eq!(core.next_track_after(3, 4), Some(1), "repeat wraps around");
+        core.queue = vec![4];
+        assert_eq!(core.next_track_after(0, 4), None, "nothing is left to play");
+        core.queue = vec![1, 2, 3, 4];
+        core.priority_queue = vec![4, 3];
+        assert_eq!(core.next_track_after(0, 4), Some(3), "play next still wins");
+    }
+
+    #[test]
     fn queue_add_with_no_current_song_goes_first() {
         let mut core = library();
         core.current_queue_index = None;
@@ -7440,7 +7848,29 @@ mod tests {
         let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=").unwrap();
         std::fs::write(leaf.join("cover.png"), &png).unwrap();
         let first = scan_roots(&[root.clone(), root.join("unavailable")], &cache).unwrap();
+        // A cold player can install the saved songs and locate their artwork before scanning.
+        let mut restored = PlayerCore { storage_dir: cache.clone(), ..PlayerCore::default() };
+        let cached = load_library_cache(&cache).into_values().collect();
+        let views = restored.hydrate_cached_library(cached);
+        assert_eq!(views.len(), 1);
+        let id = views[0].id;
+        assert_eq!(restored.find_track_index(id).unwrap(), 0);
+        assert!(restored.tracks[0].artwork.is_none());
+        let key = views[0].artwork_key.as_deref().unwrap();
+        let (artwork_path, mime) = restored.cached_artwork_path(key).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(fs::read(artwork_path).unwrap(), png);
+        restored.queue = vec![id];
+        restored.current_queue_index = Some(0);
+
         let second = scan_roots(&[root.clone(), leaf.clone()], &cache).unwrap();
+        // Refreshing in the background preserves a current track restored from the cache.
+        // Skip the asynchronous config write in this temporary fixture.
+        restored.storage_dir = PathBuf::new();
+        restored.replace_library(vec![root.clone()], second.clone());
+        assert_eq!(restored.snapshot().current_track_id, Some(id));
+        assert_eq!(restored.artwork_by_key.get(key).unwrap().data, png);
+        assert_eq!(restored.hydrate_cached_library(vec![]).len(), 1);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].track.title, "Silent");
         assert_eq!(first[0].track.folders.len(), 3);

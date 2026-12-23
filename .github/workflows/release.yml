@@ -53,6 +53,14 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
+      - name: Prepare public app configuration
+        run: node scripts/prepare-release-env.mjs
+        env:
+          VITE_DISCOVERY_API_BASE_URL: ${{ vars.VITE_DISCOVERY_API_BASE_URL }}
+          VITE_MICHOPLAY_API_URL: ${{ vars.VITE_MICHOPLAY_API_URL }}
+          VITE_MICHOPLAY_WEB_URL: ${{ vars.VITE_MICHOPLAY_WEB_URL }}
+          VITE_MICHOPLAY_APP_SCHEME: ${{ vars.VITE_MICHOPLAY_APP_SCHEME }}
+
       - name: Build and publish release
         uses: tauri-apps/tauri-action@v1
         env:
