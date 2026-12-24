@@ -53,6 +53,7 @@ function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHei
   const listRef = useRef<HTMLDivElement>(null);
   const listTopRef = useRef(0);
   const listZoomRef = useRef(1);
+  const viewportRef = useRef(0);
   const rowHeight = rowHeightOverride ?? (compact ? 43 : 54);
   const overscan = rowHeightOverride ? 24 : 12;
 
@@ -60,19 +61,22 @@ function TrackRowsContent({ items, player, favorites, compact, rowHeight: rowHei
     const list = listRef.current;
     if (!list) return;
     const root = list.closest<HTMLElement>(".content-scroll");
+    // Geometry and zoom are read here only. Doing it inside `update` meant every
+    // scroll frame forced a style recalc and a layout flush, which is what made
+    // scrolling a large library stutter. A resize, a zoom change, or the settle
+    // timer re-measures; plain scrolling reuses the cached values.
     const measureListTop = () => {
       const rect = list.getBoundingClientRect();
       const rootRect = root?.getBoundingClientRect();
       const zoom = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--app-zoom")) || 1;
       listZoomRef.current = zoom;
+      viewportRef.current = root ? (rootRect?.height ?? 0) / zoom : window.innerHeight;
       const rootTop = rootRect?.top ?? 0;
       listTopRef.current = root ? (rect.top - rootTop) / zoom + root.scrollTop : rect.top / zoom + window.scrollY;
     };
     const update = () => {
       const scrollTop = root?.scrollTop ?? window.scrollY;
-      const zoom = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--app-zoom")) || 1;
-      if (zoom !== listZoomRef.current) measureListTop();
-      const viewportHeight = root ? root.getBoundingClientRect().height / zoom : window.innerHeight;
+      const viewportHeight = viewportRef.current || window.innerHeight;
       const firstVisible = Math.max(0, Math.min(items.length, Math.floor((scrollTop - listTopRef.current) / rowHeight)));
       const lastVisible = Math.max(firstVisible, Math.min(items.length, Math.ceil((scrollTop + viewportHeight - listTopRef.current) / rowHeight)));
       const next = {

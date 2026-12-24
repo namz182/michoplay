@@ -2,7 +2,7 @@
 use crate::{AppState, Track};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::{path::Path, sync::{mpsc::{sync_channel, SyncSender}, Mutex}, time::{Duration, Instant}};
+use std::{path::Path, sync::{mpsc::{sync_channel, Receiver, SyncSender}, Mutex}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const ERROR: &str = "Listening changes could not be saved. Please try syncing again.";
@@ -81,12 +81,21 @@ impl Tracker {
         }
         self.last = None;
     }
-    fn barrier(&self) -> Result<(), String> {
+    /// Queues a durability barrier and hands back its receiver. Waiting is left
+    /// to the caller so the player lock is never held across the write.
+    fn barrier(&self) -> Result<Receiver<bool>, String> {
         self.checkpoint();
         let (sender, receiver) = sync_channel(1);
         self.sender.as_ref().ok_or(ERROR)?.send(Write::Barrier(sender)).map_err(|_| ERROR)?;
-        if receiver.recv_timeout(Duration::from_secs(4)).map_err(|_| ERROR)? { Ok(()) } else { Err(ERROR.into()) }
+        Ok(receiver)
     }
+}
+
+/// Blocks until the queued writes land. Callers must have released the player
+/// lock first: a stalled disk write would otherwise freeze playback commands
+/// for the whole timeout.
+fn await_barrier(receiver: Receiver<bool>) -> Result<(), String> {
+    if receiver.recv_timeout(Duration::from_secs(4)).map_err(|_| ERROR)? { Ok(()) } else { Err(ERROR.into()) }
 }
 struct Store(Mutex<Connection>);
 fn migrate(db: &Connection) -> rusqlite::Result<()> {
@@ -133,20 +142,29 @@ pub(crate) fn listening_set_context(context: Option<Context>, state: State<'_, A
     if let Some(context) = &context {
         if context.owner_id.is_empty() || context.owner_id.len()>128 || uuid::Uuid::parse_str(&context.device_id).is_err() || context.timezone.len()>64 || !["library","playlist","favorites","discovery","queue","unknown"].contains(&context.playback_source.as_str()) { return Err("The listening account is unavailable.".into()); }
     }
-    let mut core = state.0.lock().map_err(|_| ERROR)?;
-    core.track_listening();
-    let track = core.current_queue_index.and_then(|index| core.queue.get(index)).and_then(|id| core.tracks.iter().find(|item| item.track.id == *id)).map(|item| item.track.clone());
-    let position = core.sink.as_ref().map(|sink| sink.get_pos().as_millis() as u64).unwrap_or(0);
-    core.cloud_listening.set_context(context, track.as_ref(), position);
-    core.cloud_listening.barrier()
+    let receiver = {
+        let mut core = state.0.lock().map_err(|_| ERROR)?;
+        core.track_listening();
+        let track = core.current_queue_index.and_then(|index| core.queue.get(index)).and_then(|id| core.tracks.iter().find(|item| item.track.id == *id)).map(|item| item.track.clone());
+        let position = core.sink.as_ref().map(|sink| sink.get_pos().as_millis() as u64).unwrap_or(0);
+        core.cloud_listening.set_context(context, track.as_ref(), position);
+        core.cloud_listening.barrier()?
+    };
+    await_barrier(receiver)
 }
 #[tauri::command]
 pub(crate) async fn listening_pending(owner_id: String, state: State<'_, AppState>, app: AppHandle) -> Result<Vec<serde_json::Value>, String> {
-    { let core = state.0.lock().map_err(|_| ERROR)?; core.cloud_listening.barrier()?; }
-    let db = app.state::<Store>(); let db = db.0.lock().map_err(|_| ERROR)?;
-    let mut query = db.prepare("SELECT payload FROM cloud_events WHERE owner_id=?1 AND finalized=1 ORDER BY rowid LIMIT 100").map_err(|_| ERROR)?;
-    let rows = query.query_map([owner_id], |row| row.get::<_, String>(0)).map_err(|_| ERROR)?;
-    rows.map(|row| row.map_err(|_| ERROR.to_owned()).and_then(|value| serde_json::from_str(&value).map_err(|_| ERROR.to_owned()))).collect()
+    let receiver = { let core = state.0.lock().map_err(|_| ERROR)?; core.cloud_listening.barrier()? };
+    // The barrier wait and the SQLite read both block, so keep them off the
+    // async runtime's worker threads.
+    tauri::async_runtime::spawn_blocking(move || {
+        await_barrier(receiver)?;
+        let db = app.state::<Store>();
+        let db = db.0.lock().map_err(|_| ERROR)?;
+        let mut query = db.prepare("SELECT payload FROM cloud_events WHERE owner_id=?1 AND finalized=1 ORDER BY rowid LIMIT 100").map_err(|_| ERROR)?;
+        let rows = query.query_map([owner_id], |row| row.get::<_, String>(0)).map_err(|_| ERROR)?;
+        rows.map(|row| row.map_err(|_| ERROR.to_owned()).and_then(|value| serde_json::from_str(&value).map_err(|_| ERROR.to_owned()))).collect()
+    }).await.map_err(|_| ERROR.to_owned())?
 }
 #[tauri::command]
 pub(crate) fn listening_acknowledge(owner_id: String, ids: Vec<String>, app: AppHandle) -> Result<(), String> {

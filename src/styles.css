@@ -1675,7 +1675,9 @@ button:disabled {
   height: 100%;
   object-fit: cover;
   filter: blur(35px) brightness(0.43) saturate(1.1);
-  transform: scale(1.12);
+  /* Own layer: the blur is rasterized once instead of being redone behind the
+     lyric text as it repaints. */
+  transform: scale(1.12) translateZ(0);
 }
 .lyrics-view::after {
   position: absolute;
@@ -2193,21 +2195,23 @@ button:disabled {
 .lyrics-scroll p[role="button"] {
   cursor: pointer;
 }
+/* Soft focus comes from opacity, not blur. A blur filter on every line made the
+   browser rasterize one filtered text layer per line the moment the panel
+   mounted, and animating `filter` re-rasterized them on every line change. */
 .lyrics-scroll p.lyrics-line {
-  filter: blur(0.9px);
+  opacity: 0.62;
   transform: translateY(0);
   transition:
-    filter 520ms cubic-bezier(0.22, 1, 0.36, 1),
     color 460ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 460ms ease,
     transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.lyrics-scroll p.lyrics-line.past { filter: blur(1.4px); }
+.lyrics-scroll p.lyrics-line.past { opacity: 0.38; }
 .lyrics-scroll p.lyrics-line.active {
-  filter: none;
+  opacity: 1;
   transform: translateY(-2px);
 }
-.lyrics-scroll p.lyrics-line:focus-visible { filter: none; }
+.lyrics-scroll p.lyrics-line:focus-visible { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .lyrics-scroll { scroll-behavior: auto; }
   .lyrics-scroll p.lyrics-line { transition: none; }
@@ -2340,6 +2344,7 @@ button:disabled {
   gap: 4px;
 }
 .track-title {
+  min-width: 0;
   overflow: hidden;
   color: #eeeaf1;
   font-size: 10px;
@@ -2572,8 +2577,11 @@ button:disabled {
 }
 .full-mode-art-wrap {
   display: grid;
-  width: min(62vh, min(58vw, 620px));
-  min-width: 180px;
+  /* Reserve room for the header, title and transport instead of sizing purely
+     off the viewport — 62vh left the art touching the header and the volume
+     slider against the bottom edge on short windows. */
+  width: min(58vw, 620px, calc(100dvh - 330px));
+  min-width: 140px;
   min-height: 0;
   aspect-ratio: 1;
   place-items: center;
@@ -2656,7 +2664,7 @@ button:disabled {
   opacity: 0.35;
   text-align: center;
   transform-origin: center;
-  transition: color 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1), filter 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .full-mode-main.is-split-lyrics .full-mode-lyrics-wrap .lyrics-scroll p.short {
   width: min(100%, 560px);
@@ -2667,12 +2675,12 @@ button:disabled {
 .full-mode-main.is-split-lyrics .full-mode-lyrics-wrap .lyrics-scroll p.active {
   z-index: 2;
   color: #f8f7f4;
-  filter: none;
   opacity: 1;
   transform: translateY(-4px) translateZ(0) scale(1.04);
 }
+/* Depth comes from opacity and the 3D transform; a per-line blur cost one
+   filtered layer per lyric for a difference you cannot see at 0.2 opacity. */
 .full-mode-main.is-split-lyrics .full-mode-lyrics-wrap .lyrics-scroll p.past {
-  filter: blur(1.2px);
   opacity: 0.2;
   transform: translateY(12px) translateZ(-34px) scale(0.91);
 }
@@ -2746,18 +2754,45 @@ button:disabled {
   gap: 5px;
 }
 .full-mode-song strong {
-  overflow: hidden;
+  min-width: 0;
   font-size: clamp(17px, 2vw, 23px);
   font-weight: 800;
-  text-overflow: ellipsis;
+}
+/* Only a title that would be clipped gets `is-scrolling`, so text that fits
+   never animates. The pauses at each end keep it readable. */
+.marquee {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
 }
-.full-mode-song span {
+.marquee-track {
+  display: block;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+.marquee.is-scrolling .marquee-track {
+  overflow: visible;
+  width: max-content;
+  animation: marquee-sweep var(--marquee-duration, 10s) ease-in-out infinite;
+}
+@keyframes marquee-sweep {
+  0%, 16% { transform: translateX(0); }
+  50%, 66% { transform: translateX(var(--marquee-shift, 0)); }
+  100% { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee.is-scrolling .marquee-track {
+    width: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: none;
+  }
+}
+.full-mode-song span {
+  min-width: 0;
   color: rgba(255, 255, 255, 0.7);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .full-mode-favorite {
   display: grid;
@@ -3506,7 +3541,9 @@ button:disabled {
 }
 .home-quick-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  /* Fixed 2×2 at every desktop width: auto-fit let the four shortcuts spread
+     into one row on wide windows and stack into one column on narrow ones. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .home-quick-grid.home-library-links {

@@ -130,6 +130,7 @@ import {
 import { VolumeControl } from "./components/VolumeControl";
 import { MobileNav } from "./components/MobileNav";
 import { ProfileMenu } from "./components/ProfileMenu";
+import { MarqueeText } from "./components/MarqueeText";
 import { SharedLinkPreview, type SharedPreviewState, type SharedSongItem } from "./components/SharedLinkPreview";
 import { TransportControls } from "./components/TransportControls";
 import { useYoutubeSearch } from "./useYoutubeSearch";
@@ -149,6 +150,8 @@ import type {
 import { trackSortOptions } from "./types";
 import {
   albumKey,
+  compareLabels,
+  compareNames,
   coverKeys,
   durationLabel,
   fileToBase64,
@@ -3541,7 +3544,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
         groups.get(folder.path)!.tracks.push(track);
       }
     return [...groups.values()].sort((a, b) =>
-      compareCollectionUsage(collectionUsage, sourceId("folder", a.key), sourceId("folder", b.key)) || a.title.localeCompare(b.title));
+      compareCollectionUsage(collectionUsage, sourceId("folder", a.key), sourceId("folder", b.key)) || compareNames(a.title, b.title));
   }, [availableTracks, collectionUsage]);
   const folderDetailKey =
     page.detail?.kind === "folder" ? page.detail.key : null;
@@ -3572,7 +3575,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       groups.get(key)!.tracks.push(track);
     }
     return [...groups.values()].sort((a, b) =>
-      compareCollectionUsage(collectionUsage, sourceId("album", a.key), sourceId("album", b.key)) || a.title.localeCompare(b.title));
+      compareCollectionUsage(collectionUsage, sourceId("album", a.key), sourceId("album", b.key)) || compareNames(a.title, b.title));
   }, [availableTracks, collectionUsage]);
   const artists = useMemo(() => {
     const groups = new Map<string, Collection>();
@@ -3587,7 +3590,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       groups.get(track.artist)!.tracks.push(track);
     }
     return [...groups.values()].sort((a, b) =>
-      compareCollectionUsage(collectionUsage, sourceId("artist", a.key), sourceId("artist", b.key)) || a.title.localeCompare(b.title));
+      compareCollectionUsage(collectionUsage, sourceId("artist", a.key), sourceId("artist", b.key)) || compareNames(a.title, b.title));
   }, [availableTracks, collectionUsage]);
   const sidebarPlaylistItems = useMemo(() => {
     const items = playlists.filter(
@@ -3598,7 +3601,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           .includes(sidebarLibrarySearch.trim().toLocaleLowerCase()),
     );
     if (sidebarLibrarySort === "az")
-      items.sort((a, b) => a.name.localeCompare(b.name));
+      items.sort((a, b) => compareNames(a.name, b.name));
     else items.sort((a, b) => compareCollectionUsage(collectionUsage, sourceId("playlist", a.id), sourceId("playlist", b.id)));
     return items;
   }, [playlists, sidebarLibrarySearch, sidebarLibrarySort, collectionUsage]);
@@ -3703,11 +3706,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   }, [player, collectionHasCurrent]);
   const sortedVisibleTracks = useMemo(() => {
     const sorted = [...visibleTracks];
-    const compareTitle = (a: Track, b: Track) =>
-      a.title.localeCompare(b.title, undefined, {
-        numeric: true,
-        sensitivity: "base",
-      });
+    const compareTitle = (a: Track, b: Track) => compareLabels(a.title, b.title);
     if (sortBy === "titleAsc") sorted.sort(compareTitle);
     else if (sortBy === "titleDesc") sorted.sort((a, b) => compareTitle(b, a));
     else if (sortBy === "recentlyAdded")
@@ -3732,7 +3731,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   }, [cloudVirtualTracks, visibleCloudOnlySongs]);
   const activeCloudMenuSong = menu ? cloudSongsByTrackId.get(menu.track.id) : undefined;
   const mergedVisibleTracks = useMemo(() => {
-    const titleOrder = (left: Track, right: Track) => left.title.localeCompare(right.title, undefined, { numeric: true, sensitivity: "base" });
+    const titleOrder = (left: Track, right: Track) => compareLabels(left.title, right.title);
     return [...sortedVisibleTracks, ...cloudVirtualTracks].sort((left, right) => {
       const titleComparison = titleOrder(left, right);
       if (sortBy === "titleAsc") return titleComparison;
@@ -4841,10 +4840,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
       .sort(
         (left, right) =>
           (playlistUsage[right.id] ?? 0) - (playlistUsage[left.id] ?? 0) ||
-          left.name.localeCompare(right.name, undefined, {
-            numeric: true,
-            sensitivity: "base",
-          }),
+          compareLabels(left.name, right.name),
       )
       .filter((item) => !term || item.name.toLocaleLowerCase().includes(term));
   }, [playlists, playlistUsage, playlistSearch]);
@@ -7044,7 +7040,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             )}
             <div className="track-copy">
               <span className="track-title">
-                {footerTrack?.title ?? "Nothing playing"}
+                <MarqueeText text={footerTrack?.title ?? "Nothing playing"} />
               </span>
               <span className="track-artist">
                 {footerTrack?.hasLyrics && <LyricsBadge />}
@@ -7326,9 +7322,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 )}
                 <div className="full-mode-song">
                   <div>
-                    <strong>{footerTrack?.title ?? "Nothing playing"}</strong>
+                    <strong><MarqueeText text={footerTrack?.title ?? "Nothing playing"} /></strong>
                     <span>
-                      {footerTrack?.artist ?? "Choose a song from your library"}
+                      <MarqueeText text={footerTrack?.artist ?? "Choose a song from your library"} />
                     </span>
                   </div>
                   {footerTrack && (

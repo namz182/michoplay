@@ -4,6 +4,7 @@ import { StoryPlayer } from "../../features/replay/StoryPlayer";
 import { AudioLines, Disc3, FolderOpen, Plus } from "lucide-react";
 import type { Track } from "../../lib/api";
 import { Cover } from "../../app/Artwork";
+import { compareLabels } from "../../app/utils";
 import { Empty } from "../../components/EmptyState";
 import { useHorizontalDragScroll } from "../../components/library/useHorizontalDragScroll";
 import { discoverCategories } from "../discover/categories";
@@ -20,7 +21,7 @@ type Section = "Replay" | "Songs" | "Albums" | "Artists" | "Playlists" | "Folder
 
 
 function compareCollectionsByDateAdded(a: Collection & { newestAddedAt: number }, b: Collection & { newestAddedAt: number }) {
-  return b.newestAddedAt - a.newestAddedAt || a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" });
+  return b.newestAddedAt - a.newestAddedAt || compareLabels(a.title, b.title);
 }
 const newestAddedAt = (collection: Collection) => collection.tracks.reduce((newest, track) => Math.max(newest, track.addedAt), 0);
 
