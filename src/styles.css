@@ -512,13 +512,57 @@ button:disabled {
   background: #353535;
 }
 .profile-menu-popover > button svg {
+  flex: none;
   color: #b7b7b7;
 }
-.profile-menu-popover > button small {
+.profile-menu-identity {
+  margin: -7px 0 6px;
+  padding: 4px 0 6px;
+  border-bottom: 1px solid #3c3c3c;
+  background: #202020;
+}
+.profile-menu-account {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 14px;
+  border: 0;
+  background: transparent;
+  color: #f0f0f0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.profile-menu-account:hover:not(:disabled) { background: #2d2d2d; }
+.profile-menu-account:disabled { cursor: progress; }
+.profile-menu-account svg { flex: none; color: #b7b7b7; }
+.profile-menu-account-avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border: 1px solid #444;
+  border-radius: 50%;
+  background: #1c2423;
+  object-fit: cover;
+}
+.profile-menu-account-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.profile-menu-account-copy strong {
   overflow: hidden;
-  max-width: 58%;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-menu-account-copy small {
+  overflow: hidden;
   color: #aaa7ad;
-  font-size: 10px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -13744,7 +13788,7 @@ body:has(.android-app),
   .shared-page-track-table { padding-inline: 14px; }
 }
 
-.profile-menu-sync{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0;padding:10px 12px;border-top:1px solid #ffffff12;border-bottom:1px solid #ffffff12;background:#202020}.profile-menu-sync-copy{display:grid;min-width:0;gap:4px}.profile-menu-sync-copy>span{color:#b7b7b7;font-size:11px}.profile-menu-sync-copy time{overflow:hidden;color:#f0f0f0;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.profile-menu-sync-button{display:inline-flex;min-height:34px;flex:none;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:1px solid #454545;border-radius:999px;background:#292929;color:#f4f4f4;font:inherit;font-size:11px;font-weight:650;cursor:pointer}.profile-menu-sync-button:hover:not(:disabled){background:#363636}.profile-menu-sync-button svg{color:var(--brand-highlight,#d8eee4)}.profile-menu-sync-button:disabled{opacity:.6;cursor:wait}.profile-menu-sync-spin{animation:profile-sync-spin .8s linear infinite}@keyframes profile-sync-spin{to{transform:rotate(360deg)}}
+.profile-menu-sync{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 0;padding:4px 14px 6px}.profile-menu-sync-copy{display:grid;min-width:0;gap:4px}.profile-menu-sync-copy>span{color:#b7b7b7;font-size:11px}.profile-menu-sync-copy time{overflow:hidden;color:#f0f0f0;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.profile-menu-sync-button{display:inline-flex;min-height:34px;flex:none;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:1px solid #454545;border-radius:999px;background:#292929;color:#f4f4f4;font:inherit;font-size:11px;font-weight:650;cursor:pointer}.profile-menu-sync-button:hover:not(:disabled){background:#363636}.profile-menu-sync-button svg{color:var(--brand-highlight,#d8eee4)}.profile-menu-sync-button:disabled{opacity:.6;cursor:wait}.profile-menu-sync-spin{animation:profile-sync-spin .8s linear infinite}@keyframes profile-sync-spin{to{transform:rotate(360deg)}}
 .profile-menu-sync-issue{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 12px 6px;padding:9px 10px;border:1px solid rgba(235,112,112,.35);border-radius:5px;background:rgba(235,112,112,.1);color:#ffb4b4;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.profile-menu-sync-issue:hover{background:rgba(235,112,112,.18)}.profile-menu-sync-issue svg{flex:none}
 @media(max-width:360px){.profile-menu-sync{align-items:flex-start;flex-direction:column}.profile-menu-sync-button{align-self:flex-end}}
 .cloud-row-indicator{display:inline-block;margin-right:9px;color:#aaa4ae;vertical-align:-2px}
@@ -13798,7 +13842,7 @@ body:has(.android-app),
 
 /* Anchor the same profile menu just beneath the mobile avatar. */
 .profile-menu-mobile-popover {
-  width: min(250px, calc(var(--app-frame-width, 100vw) - 28px));
+  width: min(288px, calc(var(--app-frame-width, 100vw) - 28px));
   max-height: min(620px, calc(var(--app-frame-height, 100dvh) - 80px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   border-radius: 12px;
   overscroll-behavior: contain;
@@ -13808,6 +13852,8 @@ body:has(.android-app),
   font-size: 14px;
 }
 .profile-menu-mobile-popover .profile-menu-settings > button { min-height: 44px; }
+.profile-menu-mobile-popover .profile-menu-account { padding: 11px 14px; }
+.profile-menu-mobile-popover .profile-menu-account-copy strong { font-size: 14px; }
 .profile-menu-mobile-popover .profile-menu-sync {
   flex-direction: row;
   align-items: center;

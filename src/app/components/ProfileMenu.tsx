@@ -27,9 +27,8 @@ function fallbackAvatar(event: SyntheticEvent<HTMLImageElement>) {
   event.currentTarget.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' fill='%231c2423'/%3E%3Ccircle cx='40' cy='31' r='15' fill='%237e8b86'/%3E%3Cpath d='M12 80c2-19 13-29 28-29s26 10 28 29' fill='%237e8b86'/%3E%3C/svg%3E";
 }
 
-export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, settings = null, authBusy = false, dashboardBusy = false, authError = "", lastSyncedAt = null, syncBusy = false, syncError = "", syncIssueCount = 0, mobile = false, onSignIn, onAccountDashboard, onSignOut, onUpdateSettings, onPrivateSessionChange, onSyncNow, onReviewSyncIssues }: {
+export function ProfileMenu({ onSettings, supportUrl, user = null, settings = null, authBusy = false, dashboardBusy = false, authError = "", lastSyncedAt = null, syncBusy = false, syncError = "", syncIssueCount = 0, mobile = false, onSignIn, onAccountDashboard, onSignOut, onUpdateSettings, onPrivateSessionChange, onSyncNow, onReviewSyncIssues }: {
   onSettings: () => void;
-  onRecents: () => void;
   supportUrl: string;
   user?: BackendUser | null;
   settings?: BackendSettings | null;
@@ -199,41 +198,45 @@ export function ProfileMenu({ onSettings, onRecents, supportUrl, user = null, se
             </div>
           ) : (
             <>
-              <button role="menuitem" disabled={authBusy || dashboardBusy} aria-busy={dashboardBusy} onClick={() => {
-                if (user) {
-                  setOpen(false);
-                  onAccountDashboard();
-                }
-                else {
-                  setOpen(false);
-                  setSignInDialogOpen(true);
-                  onSignIn();
-                }
-              }}>
-                <span>{dashboardBusy ? "Opening account…" : authBusy ? "Connecting account…" : user ? "Account" : "Sign in"}</span>
-                {user && <small>{user.name} · {user.email}</small>}
-                {dashboardBusy ? <LoaderCircle className="profile-auth-spinner" size={15} /> : <ExternalLink size={15} />}
-              </button>
-              {user && <div className="profile-menu-sync">
-                <div className="profile-menu-sync-copy">
-                  <span>Last synced</span>
-                  <time>{lastSyncedAt && Number.isFinite(Date.parse(lastSyncedAt))
-                    ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(lastSyncedAt))
-                    : "Not synced yet"}</time>
-                </div>
-                <button role="menuitem" className="profile-menu-sync-button" disabled={syncBusy || authBusy} aria-busy={syncBusy} onClick={onSyncNow}>
-                  <RefreshCw size={14} className={syncBusy ? "profile-menu-sync-spin" : ""} />
-                  <span>{syncBusy ? "Syncing…" : "Sync now"}</span>
+              <div className="profile-menu-identity">
+                <button role="menuitem" className="profile-menu-account" disabled={authBusy || dashboardBusy} aria-busy={dashboardBusy} onClick={() => {
+                  if (user) {
+                    setOpen(false);
+                    onAccountDashboard();
+                  }
+                  else {
+                    setOpen(false);
+                    setSignInDialogOpen(true);
+                    onSignIn();
+                  }
+                }}>
+                  <img className="profile-menu-account-avatar" src={avatarUrl(seed)} alt="" onError={fallbackAvatar} />
+                  <span className="profile-menu-account-copy">
+                    <strong>{dashboardBusy ? "Opening account…" : authBusy ? "Connecting account…" : user ? user.name : "Sign in"}</strong>
+                    <small>{user ? user.email : "Sync your library across devices"}</small>
+                  </span>
+                  {dashboardBusy ? <LoaderCircle className="profile-auth-spinner" size={15} /> : <ExternalLink size={15} />}
                 </button>
-              </div>}
-              {user && syncIssueCount > 0 ? (
-                <button role="menuitem" className="profile-menu-sync-issue" onClick={() => { setOpen(false); onReviewSyncIssues?.(); }}>
-                  <span>Review {syncIssueCount} sync {syncIssueCount === 1 ? "issue" : "issues"}</span>
-                  <ExternalLink size={15} />
-                </button>
-              ) : user && syncError && <p className="profile-menu-notice" role="status">{syncError}</p>}
+                {user && <div className="profile-menu-sync">
+                  <div className="profile-menu-sync-copy">
+                    <span>Last synced</span>
+                    <time>{lastSyncedAt && Number.isFinite(Date.parse(lastSyncedAt))
+                      ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(lastSyncedAt))
+                      : "Not synced yet"}</time>
+                  </div>
+                  <button role="menuitem" className="profile-menu-sync-button" disabled={syncBusy || authBusy} aria-busy={syncBusy} onClick={onSyncNow}>
+                    <RefreshCw size={14} className={syncBusy ? "profile-menu-sync-spin" : ""} />
+                    <span>{syncBusy ? "Syncing…" : "Sync now"}</span>
+                  </button>
+                </div>}
+                {user && syncIssueCount > 0 ? (
+                  <button role="menuitem" className="profile-menu-sync-issue" onClick={() => { setOpen(false); onReviewSyncIssues?.(); }}>
+                    <span>Review {syncIssueCount} sync {syncIssueCount === 1 ? "issue" : "issues"}</span>
+                    <ExternalLink size={15} />
+                  </button>
+                ) : user && syncError && <p className="profile-menu-notice" role="status">{syncError}</p>}
+              </div>
               <button role="menuitem" onClick={() => setProfileEditor(true)}><span>Profile</span></button>
-              <button role="menuitem" onClick={() => { onRecents(); setOpen(false); }}><span>Recents</span></button>
               <button role="menuitem" onClick={() => { void openUrl(supportUrl); setOpen(false); }}>
                 <span>Support</span><ExternalLink size={15} />
               </button>

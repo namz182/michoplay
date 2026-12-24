@@ -5486,7 +5486,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 )}
                 <ProfileMenu
                   onSettings={() => navigate({ section: "Settings" })}
-                  onRecents={() => navigate({ section: "Home" })}
                   supportUrl={michoplayGithubUrl}
                   user={backendUser}
                   settings={backendSettings}
@@ -5617,7 +5616,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           </button>
           <ProfileMenu
             onSettings={() => navigate({ section: "Settings" })}
-            onRecents={() => navigate({ section: "Home" })}
             supportUrl={michoplayGithubUrl}
             user={backendUser}
             settings={backendSettings}
