@@ -108,11 +108,15 @@ adb version
 
 If `javac` is not on `PATH`, set `JAVA_HOME` to Android Studio’s bundled `jbr` directory (for example, `/opt/android-studio/jbr`).
 
-3. Add the Android Rust targets:
+3. Add the Rust target for the Android architecture you plan to build. For an
+   ARM64-only APK:
 
 ```sh
-rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android
 ```
+
+Add the other targets as needed: `armv7-linux-androideabi` for 32-bit ARM,
+`i686-linux-android` for 32-bit x86, and `x86_64-linux-android` for 64-bit x86.
 
 The Android project is already checked in under `src-tauri/gen/android`. If setting up a fresh copy where that directory is missing, initialize it once with `npm run tauri android init`.
 
@@ -203,35 +207,68 @@ npm run tauri build -- --bundles dmg
 
 ### Android APK or app bundle
 
-Build APKs for local installation/testing:
+Run these commands from the project root. Tauri builds a release package and runs
+the frontend build automatically. The `--target` value selects Android CPU
+architectures; supported values are `aarch64` (ARM64), `armv7` (32-bit ARM),
+`i686` (32-bit x86), and `x86_64` (64-bit x86).
 
-universal
+Build an APK for ARM64 phones only:
+
+```sh
+npm run tauri android build -- --apk --split-per-abi --target aarch64
+```
+
+This creates an ARM64 ABI APK under the `arm64/release` output directory. Build
+another single-architecture APK by replacing `aarch64`, for example:
+
+```sh
+npm run tauri android build -- --apk --split-per-abi --target armv7
+```
+
+Build a universal APK containing all supported architectures:
+
 ```sh
 npm run tauri android build -- --apk
 ```
-Split APKs contain one architecture each
+
+Build separate APKs for each architecture:
+
 ```sh
 npm run tauri android build -- --apk --split-per-abi
 ```
 
-A universal APK contains all four Android CPU architectures and can exceed 200 MB. Split APKs contain one architecture each; ARM64 is the usual choice for modern phones. For Google Play, use the AAB command below so Play delivers only the required architecture.
-
-
-Build an Android App Bundle for store distribution:
+For Google Play, build an Android App Bundle. To limit it to ARM64, include
+`--target aarch64`:
 
 ```sh
 npm run tauri android build -- --aab
+npm run tauri android build -- --aab --target aarch64
 ```
+
+The universal APK includes all four architectures and can be much larger than a
+single-architecture APK. Use `--split-per-abi` with `--target` to produce an
+APK clearly labeled for just that architecture. Use `--split-per-abi` without
+`--target` to create one APK for each supported architecture.
 
 Every Android build (including Android Studio builds) resolves the latest stable downloader wrapper and FFmpeg libraries, including their Python and QuickJS runtime dependencies. Gradle also fetches the latest yt-dlp nightly, verifies its published SHA-256 checksum, and bundles it in the APK. This preparation requires network access and fails the build if it cannot refresh or verify the downloader. The app adopts the bundled version on upgrade and continues checking for runtime updates. Android framework and UI libraries remain pinned for compatibility.
 
-Outputs are under `src-tauri/gen/android/app/build/outputs/`. Install a generated APK on the connected phone with:
+Build outputs are under `src-tauri/gen/android/app/build/outputs/`. List generated
+APK and AAB files with:
+
+```sh
+find src-tauri/gen/android/app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \)
+```
+
+Install a generated APK on a connected phone with:
 
 ```sh
 adb install -r /path/to/generated.apk
 ```
 
-The release build runs the frontend build command automatically. For development, use `npm run tauri android dev` instead. Tauri’s desktop bundle targets are `deb`, `rpm`, `appimage`, `msi`, `nsis`, `app`, and `dmg`; see the [Tauri distribution guide](https://v2.tauri.app/distribute/) for platform requirements and bundle details.
+For development, use `npm run tauri android dev` instead. Tauri’s desktop bundle
+targets are `deb`, `rpm`, `appimage`, `msi`, `nsis`, `app`, and `dmg`; see the
+[Tauri distribution guide](https://v2.tauri.app/distribute/) for platform
+requirements and bundle details.
 
 Your library, playlists, playback queue, and listening history stay on your device. Music files remain in their original folders on desktop and Android. On Android, MichoPlay requests audio access to discover on-device music through MediaStore, and the folder and file pickers add readable on-device paths without copying the audio. Library metadata and artwork are cached in app storage. A provider that exposes only a content URI cannot currently be added to the Rust player; choose a local folder or file instead. Copies imported by older Android versions remain in app storage until removed separately, so upgrading alone does not reclaim their space.
 

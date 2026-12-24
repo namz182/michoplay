@@ -1,22 +1,105 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import { Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, Search, X } from "lucide-react";
+import type { CSSProperties, FormEvent } from "react";
+import { Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, Rows3, Search, Sparkles, Zap, X } from "lucide-react";
 import { Cover } from "../../app/Artwork";
 import { api, type LyricsData, type LyricsSearchResult, type Track } from "../../lib/api";
 
-type Line = { timeMs: number; text: string };
+type LyricWord = { text: string; startMs: number; endMs: number };
+type Line = { timeMs: number; endMs: number; text: string; words: LyricWord[]; speaker?: string };
+type LyricsMode = "scroll" | "kinetic" | "assembly";
+
+function timestampMs(minutes: string, seconds: string, fraction?: string) {
+  const milliseconds = (fraction ?? "0").padEnd(3, "0").slice(0, 3);
+  return (Number(minutes) * 60 + Number(seconds)) * 1000 + Number(milliseconds);
+}
 
 function parseLrc(text: string): Line[] {
   const lines: Line[] = [];
   for (const row of text.split(/\r?\n/)) {
     const matches = [...row.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
-    const lyric = row.replace(/\[(?:\d{1,3}):(\d{2})(?:[.:]\d{1,3})?\]/g, "").trim();
+    const timestampless = row.replace(/\[(?:\d{1,3}):(\d{2})(?:[.:]\d{1,3})?\]/g, "");
+    const wordMatches = [...timestampless.matchAll(/<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)/g)];
+    const words = wordMatches
+      .map((match, index) => ({
+        text: match[4].trim(),
+        startMs: timestampMs(match[1], match[2], match[3]),
+        endMs: wordMatches[index + 1]
+          ? timestampMs(wordMatches[index + 1][1], wordMatches[index + 1][2], wordMatches[index + 1][3])
+          : Number.MAX_SAFE_INTEGER,
+      }))
+      .filter((word) => word.text);
+    const lyric = timestampless.replace(/<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g, "").trim();
     for (const match of matches) {
-      const fraction = (match[3] ?? "0").padEnd(3, "0").slice(0, 3);
-      lines.push({ timeMs: (Number(match[1]) * 60 + Number(match[2])) * 1000 + Number(fraction), text: lyric });
+      lines.push({ timeMs: timestampMs(match[1], match[2], match[3]), endMs: Number.MAX_SAFE_INTEGER, text: lyric, words });
     }
   }
-  return lines.sort((a, b) => a.timeMs - b.timeMs);
+  return lines
+    .sort((a, b) => a.timeMs - b.timeMs)
+    .map((line, index, all) => ({ ...line, endMs: all[index + 1]?.timeMs ?? Number.MAX_SAFE_INTEGER }));
+}
+
+// Stanzas hold line *indices*, and `phraseOfLine` maps back the other way, so
+// locating the on-screen phrase is a lookup rather than a scan. Resolving it by
+// object identity cost O(lines²) on every word boundary, which is what made the
+// kinetic and assembly modes stutter on long lyrics.
+function groupStanzas(lineCount: number, targetSize: number) {
+  const stanzas: number[][] = [];
+  for (let index = 0; index < lineCount; index += targetSize) {
+    stanzas.push(Array.from({ length: Math.min(targetSize, lineCount - index) }, (_, offset) => index + offset));
+  }
+  if (stanzas.length > 1 && stanzas[stanzas.length - 1].length === 1) stanzas[stanzas.length - 2].push(...stanzas.pop()!);
+  const phraseOfLine = new Int32Array(lineCount);
+  stanzas.forEach((stanza, phraseIndex) => { for (const line of stanza) phraseOfLine[line] = phraseIndex; });
+  return { stanzas, phraseOfLine };
+}
+
+function lineWords(line: Line, positionMs: number, offsetMs: number) {
+  if (!line.words.length) return line.text || "♪";
+  return line.words.map((word, index) => {
+    const active = positionMs >= word.startMs + offsetMs && positionMs < word.endMs + offsetMs;
+    const past = positionMs >= word.endMs + offsetMs;
+    return <span className={active ? "active" : past ? "past" : ""} key={`${word.startMs}-${index}`}>{word.text}{index < line.words.length - 1 ? " " : ""}</span>;
+  });
+}
+
+// The native player publishes its state on a conservative interval. Advance
+// locally between snapshots so word timing remains smooth, then re-anchor to
+// the native timestamp whenever it arrives or the user seeks.
+//
+// `boundaries` holds every timestamp that can change the highlight. Repainting
+// only when playback crosses one keeps re-renders proportional to the lyrics
+// instead of to the frame rate; the previous 32ms tick re-rendered every line
+// and every word span ~31 times a second.
+function useSmoothPlaybackPosition(
+  positionMs: number,
+  isPlaying: boolean,
+  trackId: number,
+  enabled: boolean,
+  boundaries: number[],
+) {
+  const [smoothed, setSmoothed] = useState(positionMs);
+  useEffect(() => {
+    if (!enabled || !isPlaying) {
+      setSmoothed(positionMs);
+      return;
+    }
+    const anchor = performance.now();
+    const nextBoundaryAfter = (time: number) =>
+      boundaries.find((boundary) => boundary > time) ?? Number.POSITIVE_INFINITY;
+    let next = nextBoundaryAfter(positionMs);
+    let frame = 0;
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+      const current = positionMs + (now - anchor);
+      if (current < next) return;
+      next = nextBoundaryAfter(current);
+      setSmoothed(Math.round(current));
+    };
+    setSmoothed(positionMs);
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [enabled, isPlaying, positionMs, trackId, boundaries]);
+  return smoothed;
 }
 
 function durationLabel(seconds: number | null) {
@@ -65,16 +148,69 @@ const LyricsLineList = memo(function LyricsLineList({
   }, [active, trackId, visible]);
 
   return <div ref={scrollRef} className="lyrics-scroll">
-    {lines.length ? lines.map((line, index) => <p key={`${line.timeMs}-${index}`} ref={index === active ? activeRef : undefined} className={`lyrics-line ${index === active ? "active" : index < active ? "past" : ""}`} role={onSeek ? "button" : undefined} tabIndex={onSeek ? 0 : undefined} onClick={onSeek ? () => onSeek(Math.max(0, line.timeMs + displayOffsetMs)) : undefined} onKeyDown={onSeek ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSeek(Math.max(0, line.timeMs + displayOffsetMs)); } } : undefined}>{line.text || "♪"}</p>) : plainLines.map((line, index) => <p key={index}>{line}</p>)}
+    {lines.length ? lines.map((line, index) => {
+      const shortLine = (line.text || "♪").trim().length <= 11;
+      return <p key={`${line.timeMs}-${index}`} ref={index === active ? activeRef : undefined} className={`lyrics-line ${shortLine ? "short" : ""} ${index === active ? "active" : index < active ? "past" : ""}`} role={onSeek ? "button" : undefined} tabIndex={onSeek ? 0 : undefined} onClick={onSeek ? () => onSeek(Math.max(0, line.timeMs + displayOffsetMs)) : undefined} onKeyDown={onSeek ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSeek(Math.max(0, line.timeMs + displayOffsetMs)); } } : undefined}>{line.text || "♪"}</p>;
+    }) : plainLines.map((line, index) => <p className={line.trim().length <= 11 ? "short" : undefined} key={index}>{line}</p>)}
+  </div>;
+});
+
+const KineticLyrics = memo(function KineticLyrics({
+  lines, active, positionMs, displayOffsetMs,
+}: {
+  lines: Line[]; active: number; positionMs: number; displayOffsetMs: number;
+}) {
+  const { stanzas, phraseOfLine } = useMemo(() => groupStanzas(lines.length, 2), [lines.length]);
+  const phraseIndex = active >= 0 ? phraseOfLine[active] : 0;
+  const phrase = stanzas[phraseIndex] ?? [];
+
+  return <div className="lyrics-presentation lyrics-kinetic" aria-live="polite">
+    <article className="lyrics-kinetic-phrase" key={`${phraseIndex}-${lines[phrase[0]]?.timeMs ?? 0}`}>
+      {phrase.map((lineIndex) => <p className={lineIndex === active ? "active" : ""} key={lineIndex}>
+        {lineWords(lines[lineIndex], positionMs, displayOffsetMs)}
+      </p>)}
+    </article>
+  </div>;
+});
+
+const AssemblyLyrics = memo(function AssemblyLyrics({
+  lines, active, positionMs, displayOffsetMs,
+}: {
+  lines: Line[]; active: number; positionMs: number; displayOffsetMs: number;
+}) {
+  const { stanzas, phraseOfLine } = useMemo(() => groupStanzas(lines.length, 2), [lines.length]);
+  const phraseIndex = active >= 0 ? phraseOfLine[active] : 0;
+  const phrase = stanzas[phraseIndex] ?? [];
+
+  return <div className="lyrics-presentation lyrics-assembly" aria-live="polite">
+    <article className="lyrics-assembly-phrase" key={`${phraseIndex}-${lines[phrase[0]]?.timeMs ?? 0}`}>
+      {phrase.map((lineIndex, phrasePosition) => {
+        const line = lines[lineIndex];
+        const words = line.words.length
+          ? line.words
+          : [{ text: line.text || "♪", startMs: line.timeMs, endMs: line.endMs }];
+        return <p className={lineIndex === active ? "active" : lineIndex < active ? "past" : ""} key={lineIndex}>
+          {words.map((word, wordIndex) => {
+            const activeWord = positionMs >= word.startMs + displayOffsetMs && positionMs < word.endMs + displayOffsetMs;
+            const pastWord = positionMs >= word.endMs + displayOffsetMs;
+            const style = {
+              "--word-entry-delay": `${Math.min(180, (phrasePosition * 5 + wordIndex) * 26)}ms`,
+            } as CSSProperties;
+            return <span className={`lyrics-assembly-word ${activeWord ? "active" : pastWord ? "past" : ""}`} style={style} key={`${word.startMs}-${wordIndex}`}>{word.text}{wordIndex < words.length - 1 ? " " : ""}</span>;
+          })}
+        </p>;
+      })}
+    </article>
   </div>;
 });
 
 export function LyricsView({
-  track, text, positionMs, offsetMs = 0, source, loading = false,
-  expanded = false, preview = false, visible = true, onExpand, onClose, onSeek, onImported, onOffsetSaved,
+  track, text, positionMs, isPlaying = false, offsetMs = 0, source, loading = false,
+  expanded = false, preview = false, visible = true, modeOverride, onExpand, onClose, onSeek, onImported, onOffsetSaved,
 }: {
-  track: Track; text: string; positionMs: number; offsetMs?: number; source?: string | null;
+  track: Track; text: string; positionMs: number; isPlaying?: boolean; offsetMs?: number; source?: string | null;
   loading?: boolean; expanded?: boolean; preview?: boolean; visible?: boolean; onExpand?: () => void;
+  modeOverride?: LyricsMode;
   onClose?: () => void; onSeek?: (positionMs: number) => void;
   onImported?: (result: LyricsData) => void; onOffsetSaved?: (offsetMs: number) => void;
 }) {
@@ -82,11 +218,26 @@ export function LyricsView({
   const plainLines = useMemo(() => lines.length ? [] : text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean), [text, lines.length]);
   const [draftOffsetMs, setDraftOffsetMs] = useState(offsetMs);
   const displayOffsetMs = preview ? offsetMs : draftOffsetMs;
-  const active = lines.reduce((index, line, lineIndex) => line.timeMs + displayOffsetMs <= positionMs ? lineIndex : index, -1);
+  const boundaries = useMemo(() => {
+    const times = new Set<number>();
+    for (const line of lines) {
+      times.add(line.timeMs + displayOffsetMs);
+      for (const word of line.words) {
+        times.add(word.startMs + displayOffsetMs);
+        // Trailing words carry a sentinel end so the highlight never expires early.
+        if (word.endMs !== Number.MAX_SAFE_INTEGER) times.add(word.endMs + displayOffsetMs);
+      }
+    }
+    return [...times].sort((first, second) => first - second);
+  }, [lines, displayOffsetMs]);
+  const smoothPositionMs = useSmoothPlaybackPosition(positionMs, isPlaying, track.id, visible && !preview, boundaries);
+  const active = lines.reduce((index, line, lineIndex) => line.timeMs + displayOffsetMs <= smoothPositionMs ? lineIndex : index, -1);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
   const seekTo = useCallback((positionMs: number) => onSeekRef.current?.(positionMs), []);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [mode, setMode] = useState<LyricsMode>("scroll");
+  const presentationMode = modeOverride ?? mode;
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LyricsSearchResult[]>([]);
@@ -150,8 +301,14 @@ export function LyricsView({
   }
 
   async function importSelected(item: LyricsSearchResult) {
+    if (importing) return;
     const lyrics = item.syncedLyrics?.trim() || item.plainLyrics?.trim();
-    if (!lyrics) return;
+    if (!lyrics) {
+      setError("No lyric text is available for this match. Try another result.");
+      return;
+    }
+    // Marks which row is working while the import runs.
+    setSelectedId(item.id);
     setImporting(true);
     setError("");
     try {
@@ -194,9 +351,6 @@ export function LyricsView({
     </button>;
   }
 
-  const selected = results.find((item) => item.id === selectedId);
-  const previewText = selected?.syncedLyrics?.trim() || selected?.plainLyrics?.trim() || "";
-  const previewLines = previewText.split(/\r?\n/).map((line) => line.replace(/^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*/, "").trim()).filter(Boolean).slice(0, 5);
   const errorAlert = error ? <div className="lyrics-search-error" role="alert">
     <span>{error}</span>
     {searchFailed && <button type="button" className="lyrics-search-retry" onClick={() => void searchLyrics(query)}>Retry</button>}
@@ -206,8 +360,19 @@ export function LyricsView({
   return <section className={`lyrics-view ${expanded ? "expanded" : ""}`} aria-label={`Lyrics for ${track.title}`}>
     <div className="lyrics-backdrop"><Cover className="lyrics-backdrop-art" keys={[track.artworkKey]} /></div>
     <header className="lyrics-heading">
-      <div><strong>Lyrics</strong>{source?.startsWith("LRCLIB:") ? <span>Imported from LRCLIB</span> : source === "YouTube:captions" ? <span>YouTube captions</span> : null}</div>
+      <div className="lyrics-heading-source">
+        {source?.startsWith("LRCLIB:")
+          ? <span className="lyrics-source-badge" title="Imported from LRCLIB" aria-label="Lyrics source: LRCLIB">L</span>
+          : source === "YouTube:captions"
+            ? <span className="lyrics-source-badge" title="YouTube captions" aria-label="Lyrics source: YouTube captions">Y</span>
+            : null}
+      </div>
       <div className="lyrics-actions">
+        <div className="lyrics-mode-picker" role="group" aria-label="Lyrics presentation">
+          <button className={presentationMode === "scroll" ? "active" : ""} type="button" aria-label="Classic scrolling lyrics" title="Classic lyrics" aria-pressed={presentationMode === "scroll"} onClick={() => setMode("scroll")}><Rows3 size={15} /><span>Scroll</span></button>
+          <button className={presentationMode === "kinetic" ? "active" : ""} type="button" aria-label="Kinetic lyrics" title="Kinetic lyrics" aria-pressed={presentationMode === "kinetic"} onClick={() => setMode("kinetic")}><Zap size={15} /><span>Kinetic</span></button>
+          <button className={presentationMode === "assembly" ? "active" : ""} type="button" aria-label="Word assembly lyrics" title="Word assembly" aria-pressed={presentationMode === "assembly"} onClick={() => setMode("assembly")}><Sparkles size={15} /><span>Words</span></button>
+        </div>
         {source === "YouTube:captions" && <button type="button" aria-label="Find song lyrics to replace captions" title="Find song lyrics" onClick={openSearch}><Search size={17} /></button>}
         <button type="button" className={draftOffsetMs !== offsetMs ? "lyrics-actions-unsaved" : undefined} aria-label={`${actionsOpen ? "Hide" : "Show"} lyrics actions${draftOffsetMs !== offsetMs ? ", unsaved timing changes" : ""}`} aria-expanded={actionsOpen} title={draftOffsetMs !== offsetMs ? "Unsaved timing changes" : actionsOpen ? "Hide actions" : "Lyrics actions"} onClick={toggleActions}><MoreHorizontal size={19} /></button>
         {onExpand && <button aria-label="Open lyrics in full mode" title="Full mode" onClick={onExpand}><Maximize2 size={17} /></button>}
@@ -238,25 +403,16 @@ export function LyricsView({
           <span><i /><i /></span><i />
         </div>)}
       </div> : error ? null : results.length ? <div className="lyrics-search-results">
-        {results.map((item) => <button className={`lyrics-search-result ${selectedId === item.id ? "selected" : ""}`} key={item.id} onClick={() => setSelectedId(item.id)}>
+        {results.map((item) => <button className={`lyrics-search-result ${importing && selectedId === item.id ? "importing" : ""}`} key={item.id} disabled={importing} aria-label={`Import lyrics from ${item.trackName} by ${item.artistName}`} onClick={() => void importSelected(item)}>
           <span><strong>{item.trackName}</strong><small>{item.artistName}{item.albumName ? ` · ${item.albumName}` : ""}</small></span>
-          <span className="lyrics-result-meta">{item.duration !== null && `${durationLabel(item.duration)} · `}{item.syncedLyrics ? "Synced" : "Plain"}</span>
+          <span className="lyrics-result-meta">{importing && selectedId === item.id ? "Importing…" : <>{item.duration !== null && `${durationLabel(item.duration)} · `}{item.syncedLyrics ? "Synced" : "Plain"}</>}</span>
         </button>)}
       </div> : <p className="lyrics-search-status">{searchFailed ? "Search again to retry." : "No lyrics found. Try a shorter song or artist name."}</p>}
-      {selected && <div className="lyrics-import-preview" role="group" aria-label={`Lyrics preview for ${selected.trackName}`}>
-        <div className="lyrics-import-preview-copy">
-          <strong>{selected.trackName}</strong>
-          <span>{selected.artistName}{selected.albumName ? ` · ${selected.albumName}` : ""}</span>
-          <small>{selected.duration !== null ? `${durationLabel(selected.duration)} · ` : ""}{selected.syncedLyrics?.trim() ? "Synced" : "Plain"} lyrics</small>
-        </div>
-        <button disabled={importing || !previewText.trim()} onClick={() => void importSelected(selected)}>{importing ? "Importing…" : "Import lyrics"}</button>
-        <div className="lyrics-import-preview-lines">
-          {previewLines.length ? previewLines.map((line, index) => <p key={index}>{line}</p>) : <p className="lyrics-import-preview-empty">No lyric text is available for this match.</p>}
-        </div>
-      </div>}
     </div> : <>
       {errorAlert}
-      {lines.length || plainLines.length ? <LyricsLineList
+      {lines.length || plainLines.length ? lines.length && presentationMode !== "scroll" ? (
+        presentationMode === "kinetic" ? <KineticLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} /> : <AssemblyLyrics lines={lines} active={active} positionMs={smoothPositionMs} displayOffsetMs={displayOffsetMs} />
+      ) : <LyricsLineList
         lines={lines}
         plainLines={plainLines}
         active={active}

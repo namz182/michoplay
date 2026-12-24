@@ -4,8 +4,10 @@ import { StoryPlayer } from "../../features/replay/StoryPlayer";
 import { AudioLines, Disc3, FolderOpen, Plus } from "lucide-react";
 import type { Track } from "../../lib/api";
 import { Cover } from "../../app/Artwork";
+import { compareLabels } from "../../app/utils";
 import { Empty } from "../../components/EmptyState";
 import { useHorizontalDragScroll } from "../../components/library/useHorizontalDragScroll";
+import { discoverCategories } from "../discover/categories";
 import { HomeQuickLinks } from "./quick-links";
 import { HomeReplayShelf } from "./replay-shelf";
 
@@ -17,8 +19,9 @@ type Collection = {
 };
 type Section = "Replay" | "Songs" | "Albums" | "Artists" | "Playlists" | "Folders";
 
+
 function compareCollectionsByDateAdded(a: Collection & { newestAddedAt: number }, b: Collection & { newestAddedAt: number }) {
-  return b.newestAddedAt - a.newestAddedAt || a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" });
+  return b.newestAddedAt - a.newestAddedAt || compareLabels(a.title, b.title);
 }
 const newestAddedAt = (collection: Collection) => collection.tracks.reduce((newest, track) => Math.max(newest, track.addedAt), 0);
 
@@ -33,6 +36,7 @@ function HomeContent({
   currentTrackId,
   openYoutube,
   openSpotify,
+  openDiscover,
   favoriteCount,
   openFavorites,
   chooseLibrarySource,
@@ -50,6 +54,7 @@ function HomeContent({
   currentTrackId: number | null;
   openYoutube: () => void;
   openSpotify?: () => void;
+  openDiscover?: (query?: string) => void;
   favoriteCount: number;
   openFavorites: () => void;
   chooseLibrarySource: () => void;
@@ -58,6 +63,7 @@ function HomeContent({
   openArtist: (artist: Collection) => void;
 }) {
   const replay = useReplayLaunch(availableTracks, currentTrackId);
+  const discoverScroll = useHorizontalDragScroll();
   const folderItems = useMemo(() => folders
     .map((folder) => ({
       ...folder,
@@ -95,6 +101,26 @@ function HomeContent({
         favoriteCount={favoriteCount}
         onFavorites={openFavorites}
       />
+      <section className="home-art-shelf home-discover-shelf" aria-label="Discover music">
+        <header className="home-art-shelf-heading">
+          <h2>Discover</h2>
+          <div><button className="home-shelf-action home-shelf-view-all" onClick={() => openDiscover?.()}>Browse all</button></div>
+        </header>
+        <div
+          ref={discoverScroll.scrollRef}
+          className="home-art-shelf-row home-discover-prompts"
+          onPointerDown={discoverScroll.onPointerDown}
+          onPointerMove={discoverScroll.onPointerMove}
+          onPointerUp={discoverScroll.onPointerUp}
+          onPointerCancel={discoverScroll.onPointerCancel}
+          onClickCapture={discoverScroll.onClickCapture}
+        >
+          {discoverCategories.map(({ title, query, icon: Icon }) => <button key={title} className="home-discover-card" onClick={() => openDiscover?.(query)}>
+            <strong>{title}</strong>
+            <span className="home-discover-card-art" aria-hidden="true"><Icon size={52} strokeWidth={1.6} /></span>
+          </button>)}
+        </div>
+      </section>
       <HomeReplayShelf onOpenPage={openReplayPage} pending={replay.pending}
         onOpen={(target) => void replay.open(target === "songs" ? "tracks" : target === "insights" ? "habits" : "intro")} />
       {replay.pending && <button className="text-action" onClick={replay.close}>Cancel</button>}
@@ -222,11 +248,12 @@ export function HomeScreen(props: HomeProps) {
     openReplayPage: () => latest.current.openReplayPage(),
     openYoutube: () => latest.current.openYoutube(),
     openSpotify: () => latest.current.openSpotify?.(),
+    openDiscover: (...args: Parameters<NonNullable<HomeProps["openDiscover"]>>) => latest.current.openDiscover?.(...args),
     openFavorites: () => latest.current.openFavorites(),
     chooseLibrarySource: () => latest.current.chooseLibrarySource(),
     openFolder: (...args: Parameters<HomeProps["openFolder"]>) => latest.current.openFolder(...args),
     openAlbum: (...args: Parameters<HomeProps["openAlbum"]>) => latest.current.openAlbum(...args),
     openArtist: (...args: Parameters<HomeProps["openArtist"]>) => latest.current.openArtist(...args),
   }), []);
-  return <MemoHomeContent {...props} {...actions} openSpotify={props.openSpotify ? actions.openSpotify : undefined} />;
+  return <MemoHomeContent {...props} {...actions} openSpotify={props.openSpotify ? actions.openSpotify : undefined} openDiscover={props.openDiscover ? actions.openDiscover : undefined} />;
 }

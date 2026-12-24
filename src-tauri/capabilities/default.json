@@ -2,12 +2,69 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default desktop permissions for the MichoPlay window",
-  "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open", "michoplay-media:default", "michoplay-media:register-listener", { "identifier": "opener:allow-open-url", "allow": [
-    { "url": "https://github.com/namz182/michoplay" },
-    { "url": "https://github.com/namz182/michoplay/issues/new" },
-    { "url": "https://github.com/namz182/michoplay/releases" },
-    { "url": "https://mainza.dev" },
-    { "url": "https://michoplay.mainza.dev/" }
-  ] }]
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "michoplay-media:default",
+    "michoplay-media:register-listener",
+    "deep-link:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://github.com/namz182/michoplay"
+        },
+        {
+          "url": "https://github.com/namz182/michoplay/issues/new"
+        },
+        {
+          "url": "https://github.com/namz182/michoplay/releases"
+        },
+        {
+          "url": "https://mainza.dev"
+        },
+        {
+          "url": "https://michoplay.mainza.dev"
+        },
+        {
+          "url": "https://michoplay.mainza.dev/*"
+        },
+        {
+          "url": "https://michoplay-api.mainza.dev/*"
+        },
+        {
+          "url": "https://accounts.google.com/*"
+        },
+        {
+          "url": "http://127.0.0.1:8000/*"
+        },
+        {
+          "url": "http://localhost:8000/*"
+        },
+        {
+          "url": "https://open.spotify.com/*"
+        }
+      ]
+    },
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "https://michoplay.mainza.dev/*"
+        },
+        {
+          "url": "https://michoplay-api.mainza.dev/*"
+        },
+        {
+          "url": "http://127.0.0.1:8000/*"
+        },
+        {
+          "url": "http://localhost:8000/*"
+        }
+      ]
+    }
+  ]
 }

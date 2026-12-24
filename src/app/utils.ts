@@ -1,4 +1,4 @@
-import { Heart, Home, ListMusic, Music2, Repeat2 } from "lucide-react";
+import { Heart, Home, ListMusic, Music2 } from "lucide-react";
 import type { PlayerSnapshot, Track, YoutubeDownload, YoutubeSearchResult } from "../lib/api";
 import { stored } from "../lib/storage";
 import { youtubeResultSizeText } from "../lib/youtube-size";
@@ -42,12 +42,13 @@ export function isNewerVersion(candidate: string, current: string) {
   }
   return false;
 }
+// Replay, YouTube and Spotify stay reachable from the Home shelves and quick
+// links; keeping them out of the sidebar leaves more room for the library.
 export const navigation: { label: Section; icon: typeof Home }[] = [
   { label: "Home", icon: Home },
   { label: "Songs", icon: Music2 },
   { label: "Playlists", icon: ListMusic },
   { label: "Favorites", icon: Heart },
-  { label: "Replay", icon: Repeat2 },
 ];
 export function defaultVolume() {
   const mobile =
@@ -69,6 +70,7 @@ export const initialPlayer: PlayerSnapshot = {
   sleepTimerAtTrackEnd: false,
   equalizerBands: Array(6).fill(0),
   equalizerEnabled: false,
+  visualizerBands: Array(32).fill(0),
 };
 export function storedLibraryRoots(): string[] {
   const roots = stored<unknown>("library-roots", []);
@@ -158,6 +160,7 @@ export function sameYoutubeDownloads(
       return (
         item.id === other.id &&
         item.title === other.title &&
+        item.artist === other.artist &&
         item.url === other.url &&
         item.thumbnail === other.thumbnail &&
         item.isPlaylist === other.isPlaylist &&
@@ -201,6 +204,15 @@ export function initialZoomLevel() {
 export function albumKey(track: Track) {
   return `${track.album}\u0000${track.artist}`;
 }
+// `String.prototype.localeCompare` rebuilds a collator on every call, so sorting
+// a large library cost hundreds of milliseconds on the main thread. Reusing one
+// collator gives the same ordering roughly 36x faster.
+const titleCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export const compareLabels = (left: string, right: string) => titleCollator.compare(left, right);
+
+const plainCollator = new Intl.Collator();
+export const compareNames = (left: string, right: string) => plainCollator.compare(left, right);
+
 export const coverKeys = (tracks: Track[]) => tracks.map((track) => track.artworkKey);
 export function fileToBase64(file: File) {
   return new Promise<string>((resolve, reject) => {

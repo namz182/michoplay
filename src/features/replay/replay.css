@@ -8,7 +8,11 @@
   --replay-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 .replay-page {
-  padding: 18px clamp(18px, 3vw, 48px) 55px;
+  /* The sidebar and player narrow this column well below the viewport width, so
+     the layout has to respond to its own size — viewport media queries alone let
+     the stats and rankings overflow into each other. */
+  container: replay / inline-size;
+  padding: 18px clamp(18px, 3cqi, 48px) 55px;
   max-width: 1520px;
   margin: auto;
   color: var(--text);
@@ -156,13 +160,14 @@
 }
 .replay-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Reflows 4 → 2 → 1 on its own, so long totals never share a track. */
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   margin: 29px 0 42px;
   gap: 20px;
 }
 .replay-stats > div {
   display: grid;
-  grid-template-columns: 24px 1fr;
+  grid-template-columns: 24px minmax(0, 1fr);
   gap: 7px 10px;
   min-width: 0;
 }
@@ -171,10 +176,12 @@
   align-self: center;
 }
 .replay-stats strong {
-  font-size: clamp(24px, 3vw, 36px);
+  min-width: 0;
+  font-size: clamp(21px, 3cqi, 36px);
   line-height: 1.2;
-  letter-spacing: -1.5px;
+  letter-spacing: -.04em;
   font-weight: 800;
+  overflow-wrap: break-word;
 }
 .replay-stats span {
   grid-column: 2;
@@ -235,16 +242,19 @@
   min-width: 0;
   flex: 1;
 }
+/* `anywhere` feeds into min-content sizing, so a narrow column could shrink the
+   flex item to a single character and stack titles letter by letter.
+   `break-word` still breaks unbreakable words but keeps the natural minimum. */
 .replay-rank-copy strong {
   font-size: 13px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .replay-rank-copy small {
   font-size: 11px;
   color: var(--muted);
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .replay-rank-count {
   font-size: 14px;
@@ -915,12 +925,8 @@
     padding: 11px 17px;
   }
   .replay-stats {
-    grid-template-columns: 1fr 1fr;
     gap: 24px 15px;
     margin: 28px 0 33px;
-  }
-  .replay-stats strong {
-    font-size: 30px;
   }
   .replay-stats span {
     font-size: 11px;
@@ -1050,3 +1056,32 @@
 .is-mobile-story .replay-player-controls { left: 14px; right: auto; bottom: max(20px, calc(env(safe-area-inset-bottom) + 12px)); gap: 8px; }
 .is-mobile-story .replay-swipe-hint { bottom: max(10px, env(safe-area-inset-bottom)); }
 .is-mobile-story .replay-player-controls button { width: 44px; height: 44px; }
+
+/* Content-width breakpoints. These mirror the viewport media queries above but
+   measure the Replay column itself, which is what actually constrains the
+   layout once the sidebar and now-playing bar take their share. */
+@container replay (max-width: 1100px) {
+  .replay-hero { padding: 28px; gap: 15px; }
+  .replay-rankings { gap: 22px; }
+  .replay-privacy { flex-wrap: wrap; }
+  .replay-privacy-actions { flex-direction: row; }
+}
+@container replay (max-width: 860px) {
+  .replay-rankings { grid-template-columns: 1fr; gap: 28px; margin-bottom: 30px; }
+  .replay-insights { grid-template-columns: 1fr; gap: 14px; margin-bottom: 30px; }
+}
+@container replay (max-width: 700px) {
+  .replay-periods { line-height: .94; }
+  .replay-hero .replay-button { font-size: 12px; min-height: 42px; padding: 11px 17px; }
+  .replay-stats { gap: 24px 15px; margin: 28px 0 33px; }
+  .replay-stats span { font-size: 11px; }
+  .replay-ranking h2,
+  .replay-insights h2 { font-size: 20px; }
+  .replay-rhythm,
+  .replay-milestone { padding: 22px; }
+  .replay-on-repeat { padding: 16px; flex-wrap: wrap; gap: 13px; }
+  .replay-on-repeat > .cover { width: 52px; height: 52px; }
+  .replay-on-repeat .replay-button { width: 100%; }
+  .replay-discovery { align-items: flex-start; gap: 14px; }
+  .replay-privacy { gap: 22px; }
+}

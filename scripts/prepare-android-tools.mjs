@@ -9,6 +9,9 @@ import { pathToFileURL } from "node:url";
 const repository = "https://github.com/yt-dlp/yt-dlp-nightly-builds";
 const execute = promisify(execFile);
 
+/** Generous enough for the multi-megabyte downloader on a slow uplink. */
+const transferCeilingSeconds = 600;
+
 async function downloadResponse(url, options) {
   // System curl also works on build hosts whose Node TLS/network stack cannot
   // reach GitHub. It ships with current Windows, macOS and Android dev setups.
@@ -17,7 +20,13 @@ async function downloadResponse(url, options) {
     const file = join(temporary, "response");
     const { stdout } = await execute("curl", [
       "-4", "--fail", "--silent", "--show-error", "--location",
-      "--connect-timeout", "15", "--max-time", "55",
+      "--connect-timeout", "15",
+      // A slow link still finishes; only a genuinely stalled one gives up. A flat
+      // deadline used to fail builds mid-transfer and every retry restarted at zero.
+      "--speed-limit", "1024", "--speed-time", "30",
+      "--max-time", String(transferCeilingSeconds),
+      "--retry", "3", "--retry-delay", "2", "--retry-all-errors",
+      "--continue-at", "-",
       "--output", file, "--write-out", "%{url_effective}", url,
     ], { signal: options.signal });
     const response = new Response(await readFile(file));
@@ -33,12 +42,31 @@ async function request(url, fetchImpl) {
   let failure;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const response = await fetchImpl(url, { signal: AbortSignal.timeout(60_000) });
+      const response = await fetchImpl(url, {
+        signal: AbortSignal.timeout((transferCeilingSeconds + 30) * 1000),
+      });
       if (!response.ok) throw new Error(`${response.status} fetching ${url}`);
       return response;
     } catch (error) { failure = error; }
   }
   throw failure;
+}
+
+/**
+ * The packaged copy is reusable only when it is the release we just resolved and
+ * still hashes to what was verified when it was written. Anything else re-downloads,
+ * so a stale or damaged downloader can never reach an APK.
+ */
+async function reusablePackagedBinary(raw, tag) {
+  try {
+    const stamp = await readFile(join(raw, "michoplay_ytdlp_version.txt"), "utf8");
+    const [packagedTag, packagedSum] = stamp.trim().split(":");
+    if (packagedTag !== tag || !/^[a-f0-9]{64}$/.test(packagedSum ?? "")) return null;
+    const binary = await readFile(join(raw, "ytdlp"));
+    return createHash("sha256").update(binary).digest("hex") === packagedSum
+      ? packagedSum
+      : null;
+  } catch { return null; }
 }
 
 // Executed by Gradle preBuild, including builds started directly in Android Studio.
@@ -48,6 +76,12 @@ export async function prepareAndroidDownloader(outputDirectory, fetchImpl = down
   const tag = new URL(release.url).pathname.split("/tag/")[1];
   await release.body?.cancel();
   if (!tag || !/^[\w.-]+$/.test(tag)) throw new Error("Could not resolve the latest yt-dlp nightly release.");
+  const raw = join(outputDirectory, "raw");
+  const packaged = await reusablePackagedBinary(raw, tag);
+  if (packaged) {
+    console.log(`Reusing packaged yt-dlp nightly ${tag} (SHA-256 verified).`);
+    return { tag, sha256: packaged };
+  }
   const base = `${repository}/releases/download/${tag}`;
   const [binaryResponse, sumsResponse] = await Promise.all([
     request(`${base}/yt-dlp`, fetchImpl),
@@ -61,7 +95,6 @@ export async function prepareAndroidDownloader(outputDirectory, fetchImpl = down
     .find(([, name]) => name?.replace(/^\*/, "") === "yt-dlp")?.[0];
   const actual = createHash("sha256").update(binary).digest("hex");
   if (!expected || actual !== expected.toLowerCase()) throw new Error("yt-dlp SHA-256 verification failed.");
-  const raw = join(outputDirectory, "raw");
   await mkdir(raw, { recursive: true });
   await writeFile(join(raw, "ytdlp.tmp"), binary);
   await rename(join(raw, "ytdlp.tmp"), join(raw, "ytdlp"));

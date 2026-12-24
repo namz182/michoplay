@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { AudioLines, Bug, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, EyeOff, FolderOpen, Github, Globe2, List, ListFilter, Maximize2, Plus, RefreshCw, Search, Settings2, Share2, Timer, Trash2, Volume2, X } from "lucide-react";
 import type { PlayerSnapshot, Track } from "../../lib/api";
 import packageInfo from "../../../package.json";
+import { michoplayWebsiteUrl } from "../../lib/app-links";
 import { EqualizerSettings } from "./EqualizerSettings";
 
 const keyboardShortcuts: { action: string; keys: string[] }[] = [
@@ -17,7 +18,6 @@ const keyboardShortcuts: { action: string; keys: string[] }[] = [
 const michoplayGithubUrl = "https://github.com/namz182/michoplay";
 const michoplayIssueUrl = "https://github.com/namz182/michoplay/issues/new";
 const michoplayDeveloperUrl = "https://mainza.dev";
-const michoplayWebsiteUrl = "https://michoplay.mainza.dev/";
 function sleepTimerLabel(ms: number) { const seconds = Math.ceil(Math.max(0, ms) / 1000); const hours = Math.floor(seconds / 3600); const minutes = Math.floor((seconds % 3600) / 60); const remainder = seconds % 60; return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}` : `${minutes}:${String(remainder).padStart(2, "0")}`; }
 
 

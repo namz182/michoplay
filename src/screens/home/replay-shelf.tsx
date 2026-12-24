@@ -28,7 +28,6 @@ export function HomeReplayShelf({ onOpen, onOpenPage, pending }: { onOpen: (targ
   return (
     <section className="home-replay-shelf" aria-labelledby="home-replay-title">
       <header className="home-replay-heading">
-        <img className="home-replay-heading-logo" src="/michoplay-logo.svg" alt="MichoPlay" />
         <h2 id="home-replay-title">Your Replay</h2>
         <button className="home-replay-page-button home-shelf-action home-shelf-view-all" onClick={onOpenPage} aria-label="Show all Replay stories" title="Show all Replay stories">
           Show all
@@ -44,7 +43,6 @@ export function HomeReplayShelf({ onOpen, onOpenPage, pending }: { onOpen: (targ
             onClick={() => onOpen(card.target)}>
             <span className="home-replay-cover">
               <ReplayCover scene={card.scene} />
-              <img src="/michoplay-logo.svg" alt="" draggable={false} />
               <strong>{card.title}</strong>
             </span>
           </button>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ChevronLeft, Disc3, LoaderCircle, Music2, X } from "lucide-react";
 import { Cover } from "../../app/Artwork";
@@ -14,9 +14,9 @@ import {
 } from "../../lib/api";
 
 import {
-  cleanDownloadMetadata,
   createDownloadBatch,
 } from "../../lib/downloads";
+import { matchYoutubeSong, matchesLibrary, songQuery } from "../../lib/catalogue-downloads";
 import { fetchSpotifyPreview } from "../../lib/spotify-preview";
 
 type ImportKind = "track" | "album" | "playlist";
@@ -72,128 +72,13 @@ export function parseSpotifyLink(value: string): SpotifyLink | null {
   }
 }
 
-function normalizeText(value: string) {
-  return value
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-}
-
-const youtubeTitleNoise = new Set([
-  "official",
-  "audio",
-  "video",
-  "lyrics",
-  "lyric",
-  "visualizer",
-  "provided",
-  "vevo",
-  "hd",
-  "hq",
-  "4k",
-  "music",
-]);
-const matchingStopWords = new Set(["a", "an", "and", "the", "of", "to"]);
-
-function matchWords(value: string) {
-  return normalizeText(value)
-    .split(/\s+/)
-    .filter((word) => word && !matchingStopWords.has(word));
-}
-
-function matchYoutubeSong(song: SpotifySong, results: YoutubeSearchResult[]) {
-  const titleWords = matchWords(song.title);
-  const artistWords = matchWords(song.artist ?? "");
-  if (!titleWords.length) return undefined;
-  const wantedTitle = new Set(titleWords);
-  const artistOnlyWords = new Set(
-    artistWords.filter((word) => !wantedTitle.has(word)),
-  );
-
-  const ranked = results
-    .filter((result) => !result.isPlaylist)
-    .map((result) => {
-      const candidateTitleWords = matchWords(result.title).filter(
-        (word) =>
-          (!youtubeTitleNoise.has(word) || wantedTitle.has(word)) &&
-          !artistOnlyWords.has(word),
-      );
-      const candidateTitle = new Set(candidateTitleWords);
-      const titleHits = titleWords.filter((word) =>
-        candidateTitle.has(word),
-      ).length;
-      const titleCoverage = titleHits / titleWords.length;
-      const titlePrecision =
-        titleHits / Math.max(candidateTitleWords.length, 1);
-      const candidateIdentity = new Set(
-        matchWords(`${result.title} ${result.artist ?? ""}`),
-      );
-      const artistHits = artistWords.filter((word) =>
-        candidateIdentity.has(word),
-      ).length;
-      const artistCoverage = artistWords.length
-        ? artistHits / artistWords.length
-        : 1;
-      let score =
-        titleCoverage * 0.78 +
-        artistCoverage * 0.17 +
-        Math.min(titlePrecision, 1) * 0.05;
-
-      let durationIsPlausible = true;
-      if (song.durationSeconds != null && result.durationSeconds != null) {
-        const durationDifference = Math.abs(
-          song.durationSeconds - result.durationSeconds,
-        );
-        if (durationDifference <= 12) score += 0.05;
-        else if (durationDifference > 30)
-          score -= Math.min(0.2, (durationDifference - 30) / 180);
-        durationIsPlausible =
-          durationDifference <= Math.max(60, song.durationSeconds * 0.25);
-      }
-
-      const hasArtistEvidence =
-        artistWords.length === 0 ||
-        artistCoverage >= (artistWords.length === 1 ? 1 : 0.34);
-      const confident =
-        titleCoverage >= 0.8 &&
-        hasArtistEvidence &&
-        durationIsPlausible &&
-        score >= 0.74;
-      return { result, score, confident };
-    })
-    .sort((left, right) => right.score - left.score);
-
-  return ranked.find((match) => match.confident)?.result;
-}
-
 function formatDuration(seconds?: number | null) {
   if (!Number.isFinite(seconds) || seconds == null || seconds < 0) return "—";
   const wholeSeconds = Math.floor(seconds);
   return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, "0")}`;
 }
 
-function matchesLibrary(song: SpotifySong, libraryTracks: Track[]) {
-  const title = normalizeText(
-    cleanDownloadMetadata(song.title, song.artist, true).title,
-  );
-  const artist = normalizeText(song.artist);
-  return (
-    Boolean(title) &&
-    libraryTracks.some(
-      (track) =>
-        normalizeText(track.title) === title &&
-        (!artist || normalizeText(track.artist) === artist),
-    )
-  );
-}
-
-function songQuery(song: SpotifySong) {
-  return [song.title, song.artist].filter(Boolean).join(" ").slice(0, 190);
-}
-
-export function SpotifyImportScreen({
+function SpotifyImportContent({
   mobile = false,
   onBack,
   libraryTracks,
@@ -892,4 +777,16 @@ export function SpotifyImportScreen({
       )}
     </main>
   );
+}
+
+const MemoSpotifyImportContent = memo(SpotifyImportContent);
+export function SpotifyImportScreen(props: Props) {
+  const latest = useRef(props);
+  useLayoutEffect(() => { latest.current = props; });
+  const actions = useMemo(() => ({
+    onBack: () => latest.current.onBack?.(),
+    onQueue: (...args: Parameters<Props["onQueue"]>) => latest.current.onQueue(...args),
+    onDownloadControl: (...args: Parameters<Props["onDownloadControl"]>) => latest.current.onDownloadControl(...args),
+  }), []);
+  return <MemoSpotifyImportContent {...props} {...actions} onBack={props.onBack ? actions.onBack : undefined} />;
 }

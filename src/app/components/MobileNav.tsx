@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { Download, Home, Library, Search, Youtube } from "lucide-react";
+import { Download, Home, Library, Music2, Search } from "lucide-react";
 import type { Section } from "../types";
 
 type Props = {
@@ -8,8 +8,8 @@ type Props = {
   downloadCount: number;
   downloadNavRef: RefObject<HTMLButtonElement | null>;
   onHome: () => void;
+  onSongs: () => void;
   onLibrary: () => void;
-  onYoutube: () => void;
   onDownloads: () => void;
   onSearch: () => void;
 };
@@ -20,11 +20,14 @@ export function MobileNav({
   downloadCount,
   downloadNavRef,
   onHome,
+  onSongs,
   onLibrary,
-  onYoutube,
   onDownloads,
   onSearch,
 }: Props) {
+  // Home and Songs share the "home" tab, so each also checks the section to
+  // keep both from highlighting at once.
+  const onHomeTab = mobileTab === "home" && section !== "Settings";
   return (
     <>
       <nav
@@ -32,13 +35,18 @@ export function MobileNav({
         aria-label="Main navigation"
       >
         <button
-          className={
-            mobileTab === "home" && section !== "Settings" ? "active" : ""
-          }
+          className={onHomeTab && section !== "Songs" ? "active" : ""}
           onClick={onHome}
         >
           <Home size={22} />
           <span>Home</span>
+        </button>
+        <button
+          className={onHomeTab && section === "Songs" ? "active" : ""}
+          onClick={onSongs}
+        >
+          <Music2 size={22} />
+          <span>Songs</span>
         </button>
         <button
           className={mobileTab === "library" ? "active" : ""}
@@ -46,13 +54,6 @@ export function MobileNav({
         >
           <Library size={22} />
           <span>Library</span>
-        </button>
-        <button
-          className={mobileTab === "youtube" ? "active" : ""}
-          onClick={onYoutube}
-        >
-          <Youtube size={22} />
-          <span>YouTube</span>
         </button>
         <button
           ref={downloadNavRef}

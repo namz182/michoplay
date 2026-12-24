@@ -22,7 +22,7 @@ export function loadLaunchView(): LaunchView {
   };
   const saved = stored<Partial<LaunchView> | null>("launch-view", null);
   if (!saved || typeof saved !== "object") return fallback;
-  const sections: Section[] = ["Home", "Songs", "Albums", "Artists", "Playlists", "Folders", "Favorites", "Recently Played", "Spotify", "Replay", "Settings"];
+  const sections: Section[] = ["Home", "Songs", "Albums", "Artists", "Playlists", "Folders", "Favorites", "Recently Played", "Discover", "Spotify", "Replay", "Settings"];
   if (!saved.page || !sections.includes(saved.page.section)) return fallback;
   const detail = saved.page.detail;
   const page: Page = { section: saved.page.section };

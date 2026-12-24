@@ -67,7 +67,7 @@ export default function ReplayShareSheet({ data, story, artwork, container, onCl
           </div>
           {asset && !canShareReplayImage(asset.file) && <p className="replay-share-hint">Save the image and copy the link to share from this device.</p>}
           <p className="replay-share-notice" role="status">{notice}</p>
-          <a className="replay-share-link" href={michoplayWebsiteUrl} target="_blank" rel="noreferrer">michoplay.mainza.dev</a>
+          <a className="replay-share-link" href={michoplayWebsiteUrl} target="_blank" rel="noreferrer">MichoPlay website</a>
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

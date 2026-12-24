@@ -1,0 +1,23 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "layout-transition",
+        "value": "*",
+        "files": [
+          "src/styles.css"
+        ],
+        "createdAt": "2026-11-20T08:26:37.115Z",
+        "reason": "Agent: remaining findings are semantic playback and download progress indicators whose 3px fills intentionally animate completion."
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "cubic-bezier(0.34, 1.56, 0.64, 1)",
+        "createdAt": "2026-12-03T12:53:34.653Z",
+        "reason": "User requested this exact slight-overshoot side-snap curve for the high-energy Kinetic Side-Snap lyrics mode."
+      }
+    ]
+  }
+}

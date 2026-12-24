@@ -25,7 +25,7 @@ The frontend calls Rust through `src/lib/api.ts`. Rust owns local audio playback
 - `app-data.sqlite` stores durable UI preferences and user collections as keyed JSON values. Existing `michoplay-*` WebView storage is copied into SQLite on first launch; local storage remains a compatibility mirror and browser fallback.
 - The library config stores selected roots and scan options. Library files stay in their original folders; imported audio is copied into app-managed `Music` storage.
 
-The track index is rebuilt per successfully scanned root. If a configured root is unavailable, its cached records must be retained until that root can be scanned again.
+At launch, the saved track index is installed in the native player before the background refresh starts. Artwork is read from the saved cache on demand, and the previous queue and position are restored paused. The track index is rebuilt per successfully scanned root. If a configured root is unavailable, its cached records must be retained until that root can be scanned again.
 
 ## Platform and external services
 
