@@ -419,9 +419,13 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   const [scanPhase, setScanPhase] = useState<string | null>(null);
   const [startupLoading, setStartupLoading] = useState(() => isTauri() && initialTracks.length === 0);
   const [startupPhase, setStartupPhase] = useState("Preparing your library…");
+  // Worth a badge when the listener asked for the scan, or when there is no
+  // library yet and they are waiting on one. Every later startup rescan runs
+  // silently in the background.
+  const scanIsAnnounced = manualScanning || (startupScanning && startupLoading);
   useEffect(() => {
-    if (scanning) setScanNotificationDismissed(false);
-  }, [scanning]);
+    if (scanIsAnnounced) setScanNotificationDismissed(false);
+  }, [scanIsAnnounced]);
   useEffect(() => {
     return () => {
       if (messageTimeout.current !== null)
@@ -1345,10 +1349,9 @@ export default function App({ initialTracks, cachedTracksRequest }: {
   }, [isAndroid]);
   useEffect(() => {
     if (!startupLoading) return;
-    const timeout = window.setTimeout(() => {
-      setStartupLoading(false);
-      setMessage("The library is still loading in the background.");
-    }, 20_000);
+    // A slow first scan keeps going on its own; drop the badge and let it
+    // finish quietly rather than telling the listener about it.
+    const timeout = window.setTimeout(() => setStartupLoading(false), 20_000);
     return () => window.clearTimeout(timeout);
   }, [startupLoading]);
   useEffect(() => {
@@ -5617,12 +5620,6 @@ export default function App({ initialTracks, cachedTracksRequest }: {
               aria-hidden={desktopLyricsOpen}
             >
               <>
-                {startupLoading && tracks.length === 0 && (
-                  <div className="startup-library-status" role="status" aria-live="polite">
-                    <span className="loading-indicator" aria-hidden="true" />
-                    <span>{scanPhase ?? startupPhase}</span>
-                  </div>
-                )}
                 {sharedPreview ? (
                   <SharedLinkPreview
                     state={sharedPreview}
@@ -7114,7 +7111,7 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             </button>
           </div>
         </footer>
-        {((scanning && !scanNotificationDismissed) || dashboardOpening || message) && (
+        {((scanIsAnnounced && !scanNotificationDismissed) || dashboardOpening || message) && (
           <div className="app-notification-stack" aria-live="polite">
             {dashboardOpening && (
               <div className="app-notification-badge account-opening" role="status">
@@ -7124,17 +7121,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 </span>
               </div>
             )}
-            {scanning && !scanNotificationDismissed && (
+            {scanIsAnnounced && !scanNotificationDismissed && (
               <div className="app-notification-badge scanning" role="status">
                 <span className="app-notification-spinner loading-indicator" aria-hidden="true" />
-                <span className="app-notification-copy">Scanning library…</span>
-                <button
-                  className="app-notification-action"
-                  disabled={!scanPhase}
-                  onClick={() => void api.cancelScan().catch(() => {})}
-                >
-                  Cancel
-                </button>
+                <span className="app-notification-copy">{startupLoading ? scanPhase ?? startupPhase : "Scanning library…"}</span>
                 <button
                   className="app-notification-dismiss"
                   aria-label="Dismiss scan notification"

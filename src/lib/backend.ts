@@ -50,15 +50,20 @@ export async function backendRequest<T>(path: string, options: {
   auth?: boolean;
 } = {}): Promise<T> {
   const url = backendApiUrl(path);
+  const method = (options.method ?? "GET").toUpperCase();
   const token = options.token === undefined ? apiToken() : options.token;
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  // The API rejects any write without a JSON content type, including ones that
+  // send nothing — logout and the dashboard ticket both post an empty body.
+  if (options.body !== undefined || method === "POST" || method === "PUT" || method === "PATCH") {
+    headers["Content-Type"] = "application/json";
+  }
   if (options.auth !== false && token) headers.Authorization = `Bearer ${token}`;
 
   let response: Awaited<ReturnType<typeof requestJson>>;
   try {
     response = await requestJson(isTauri() ? nativeFetch : window.fetch.bind(window), url, {
-      method: options.method ?? "GET",
+      method,
       headers,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     });

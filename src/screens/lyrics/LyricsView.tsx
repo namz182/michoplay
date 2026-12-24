@@ -301,8 +301,14 @@ export function LyricsView({
   }
 
   async function importSelected(item: LyricsSearchResult) {
+    if (importing) return;
     const lyrics = item.syncedLyrics?.trim() || item.plainLyrics?.trim();
-    if (!lyrics) return;
+    if (!lyrics) {
+      setError("No lyric text is available for this match. Try another result.");
+      return;
+    }
+    // Marks which row is working while the import runs.
+    setSelectedId(item.id);
     setImporting(true);
     setError("");
     try {
@@ -345,9 +351,6 @@ export function LyricsView({
     </button>;
   }
 
-  const selected = results.find((item) => item.id === selectedId);
-  const previewText = selected?.syncedLyrics?.trim() || selected?.plainLyrics?.trim() || "";
-  const previewLines = previewText.split(/\r?\n/).map((line) => line.replace(/^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*/, "").trim()).filter(Boolean).slice(0, 5);
   const errorAlert = error ? <div className="lyrics-search-error" role="alert">
     <span>{error}</span>
     {searchFailed && <button type="button" className="lyrics-search-retry" onClick={() => void searchLyrics(query)}>Retry</button>}
@@ -400,22 +403,11 @@ export function LyricsView({
           <span><i /><i /></span><i />
         </div>)}
       </div> : error ? null : results.length ? <div className="lyrics-search-results">
-        {results.map((item) => <button className={`lyrics-search-result ${selectedId === item.id ? "selected" : ""}`} key={item.id} onClick={() => setSelectedId(item.id)}>
+        {results.map((item) => <button className={`lyrics-search-result ${importing && selectedId === item.id ? "importing" : ""}`} key={item.id} disabled={importing} aria-label={`Import lyrics from ${item.trackName} by ${item.artistName}`} onClick={() => void importSelected(item)}>
           <span><strong>{item.trackName}</strong><small>{item.artistName}{item.albumName ? ` · ${item.albumName}` : ""}</small></span>
-          <span className="lyrics-result-meta">{item.duration !== null && `${durationLabel(item.duration)} · `}{item.syncedLyrics ? "Synced" : "Plain"}</span>
+          <span className="lyrics-result-meta">{importing && selectedId === item.id ? "Importing…" : <>{item.duration !== null && `${durationLabel(item.duration)} · `}{item.syncedLyrics ? "Synced" : "Plain"}</>}</span>
         </button>)}
       </div> : <p className="lyrics-search-status">{searchFailed ? "Search again to retry." : "No lyrics found. Try a shorter song or artist name."}</p>}
-      {selected && <div className="lyrics-import-preview" role="group" aria-label={`Lyrics preview for ${selected.trackName}`}>
-        <div className="lyrics-import-preview-copy">
-          <strong>{selected.trackName}</strong>
-          <span>{selected.artistName}{selected.albumName ? ` · ${selected.albumName}` : ""}</span>
-          <small>{selected.duration !== null ? `${durationLabel(selected.duration)} · ` : ""}{selected.syncedLyrics?.trim() ? "Synced" : "Plain"} lyrics</small>
-        </div>
-        <button disabled={importing || !previewText.trim()} onClick={() => void importSelected(selected)}>{importing ? "Importing…" : "Import lyrics"}</button>
-        <div className="lyrics-import-preview-lines">
-          {previewLines.length ? previewLines.map((line, index) => <p key={index}>{line}</p>) : <p className="lyrics-import-preview-empty">No lyric text is available for this match.</p>}
-        </div>
-      </div>}
     </div> : <>
       {errorAlert}
       {lines.length || plainLines.length ? lines.length && presentationMode !== "scroll" ? (
