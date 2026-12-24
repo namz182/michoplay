@@ -1,4 +1,4 @@
-import { Heart, Home, ListMusic, Music2, Repeat2 } from "lucide-react";
+import { Heart, Home, ListMusic, Music2 } from "lucide-react";
 import type { PlayerSnapshot, Track, YoutubeDownload, YoutubeSearchResult } from "../lib/api";
 import { stored } from "../lib/storage";
 import { youtubeResultSizeText } from "../lib/youtube-size";
@@ -42,12 +42,13 @@ export function isNewerVersion(candidate: string, current: string) {
   }
   return false;
 }
+// Replay, YouTube and Spotify stay reachable from the Home shelves and quick
+// links; keeping them out of the sidebar leaves more room for the library.
 export const navigation: { label: Section; icon: typeof Home }[] = [
   { label: "Home", icon: Home },
   { label: "Songs", icon: Music2 },
   { label: "Playlists", icon: ListMusic },
   { label: "Favorites", icon: Heart },
-  { label: "Replay", icon: Repeat2 },
 ];
 export function defaultVolume() {
   const mobile =

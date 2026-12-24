@@ -33,7 +33,6 @@ import {
   Compass,
   Radio,
   ArrowRight,
-  Disc3,
   Heart,
   ListMusic,
   Music2,
@@ -5230,58 +5229,10 @@ export default function App({ initialTracks, cachedTracksRequest }: {
                 <Icon size={18} />
                 <span>{label}</span>
               </button>
-              {label === "Favorites" && !isAndroid && (
-                <button
-                  className={`nav-item ${isYoutubePlaylist ? "active" : ""}`}
-                  aria-label="YouTube"
-                  title="YouTube"
-                  aria-current={isYoutubePlaylist ? "page" : undefined}
-                  onClick={() => {
-                    const youtube = youtubePlaylist ?? {
-                      id: "michoplay-youtube",
-                      name: "YouTube",
-                      trackIds: [],
-                    };
-                    if (!youtubePlaylist)
-                      setPlaylists((prior) =>
-                        prior.some(
-                          (item) =>
-                            item.name.trim().toLocaleLowerCase() === "youtube",
-                        )
-                          ? prior
-                          : [youtube, ...prior],
-                      );
-                    setSearch("");
-                    navigate({
-                      section: "Playlists",
-                      detail: {
-                        kind: "playlist",
-                        key: youtube.id,
-                        title: youtube.name,
-                      },
-                    });
-                  }}
-                >
-                  <Youtube size={18} />
-                  <span>YouTube</span>
-                </button>
-              )}
               {label === "Favorites" && (
                 <button className={`nav-item ${page.section === "Discover" ? "active" : ""}`}
                   aria-label="Discover" title="Discover" aria-current={page.section === "Discover" ? "page" : undefined}
                   onClick={openDiscoverPage}><Compass size={18} /><span>Discover</span></button>
-              )}
-              {label === "Favorites" && (
-                <button
-                  className={`nav-item ${page.section === "Spotify" ? "active" : ""}`}
-                  aria-label="Spotify"
-                  title="Spotify"
-                  aria-current={page.section === "Spotify" ? "page" : undefined}
-                  onClick={openSpotifyPage}
-                >
-                  <Disc3 size={18} />
-                  <span>Spotify</span>
-                </button>
               )}
             </Fragment>
           ))}
@@ -7772,8 +7723,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
             downloadCount={mobileDownloadBadgeCount}
             downloadNavRef={downloadNavRef}
             onHome={() => setMobileTab("home")}
+            onSongs={() => navigate({ section: "Songs" })}
             onLibrary={() => setMobileTab("library")}
-            onYoutube={openYoutubePage}
             onDownloads={openMobileDownloads}
             onSearch={() => setMobileTab("search")}
           />
@@ -8155,8 +8106,8 @@ export default function App({ initialTracks, cachedTracksRequest }: {
           downloadCount={mobileDownloadBadgeCount}
           downloadNavRef={downloadNavRef}
           onHome={() => setMobileTab("home")}
+          onSongs={() => navigate({ section: "Songs" })}
           onLibrary={() => setMobileTab("library")}
-          onYoutube={openYoutubePage}
           onDownloads={openMobileDownloads}
           onSearch={() => setMobileTab("search")}
         />
