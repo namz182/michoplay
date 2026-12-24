@@ -463,8 +463,7 @@ button:disabled {
 .profile-avatar-button[aria-expanded="true"] {
   border-color: #575c5b;
 }
-.profile-avatar-button img,
-.profile-avatar-picker img {
+.profile-avatar-button img {
   display: block;
   width: 100%;
   height: 100%;
@@ -723,20 +722,45 @@ button:disabled {
   color: white;
   font: inherit;
 }
-.profile-avatar-picker {
+.profile-avatar-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  max-height: 212px;
+  overflow-y: auto;
+  padding: 2px;
+}
+.profile-avatar-grid button {
+  display: grid;
+  aspect-ratio: 1;
+  padding: 0;
+  place-items: center;
+  border: 1px solid #444;
+  border-radius: 50%;
+  background: #1c2423;
+  cursor: pointer;
+  overflow: hidden;
+}
+.profile-avatar-grid button:hover { border-color: #6d6d6d; }
+.profile-avatar-grid button.is-selected {
+  border-color: var(--brand-highlight, #8ed8b0);
+  box-shadow: 0 0 0 2px rgba(142, 216, 176, 0.3);
+}
+.profile-avatar-grid img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.profile-editor-actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
 }
-.profile-avatar-picker img {
-  width: 46px;
-  height: 46px;
-  border: 1px solid #444;
-}
-.profile-avatar-picker button,
+.profile-editor-actions button,
 .profile-save-button {
   min-height: 34px;
-  padding: 0 12px;
+  padding: 0 14px;
   border: 1px solid #4b4b4b;
   border-radius: 5px;
   background: #333;
@@ -3521,6 +3545,10 @@ button:disabled {
 .home-youtube-link .home-quick-art {
   background: var(--youtube-red);
   color: #fff;
+}
+.home-spotify-link .home-quick-art {
+  background: #1db954;
+  color: #101012;
 }
 .home-quick-art.artist {
   border-radius: 0;
@@ -13854,6 +13882,9 @@ body:has(.android-app),
 .profile-menu-mobile-popover .profile-menu-settings > button { min-height: 44px; }
 .profile-menu-mobile-popover .profile-menu-account { padding: 11px 14px; }
 .profile-menu-mobile-popover .profile-menu-account-copy strong { font-size: 14px; }
+.profile-menu-mobile-popover .profile-menu-account-avatar { width: 40px; height: 40px; }
+.profile-menu-mobile-popover .profile-avatar-grid { grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); max-height: 46dvh; }
+.profile-menu-mobile-popover .profile-editor-actions button { min-height: 42px; }
 .profile-menu-mobile-popover .profile-menu-sync {
   flex-direction: row;
   align-items: center;

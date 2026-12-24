@@ -23,6 +23,8 @@ function avatarUrl(seed: string) {
   return `https://api.dicebear.com/9.x/adventurer-neutral/svg?seed=${encodeURIComponent(seed)}&backgroundColor=1c2423`;
 }
 
+const avatarChoices = ["Aiden", "Brooklyn", "Caleb", "Destiny", "Easton", "Felix", "Gracie", "Harper", "Isla", "Jasper", "Kingston", "Luna"];
+
 function fallbackAvatar(event: SyntheticEvent<HTMLImageElement>) {
   event.currentTarget.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' fill='%231c2423'/%3E%3Ccircle cx='40' cy='31' r='15' fill='%237e8b86'/%3E%3Cpath d='M12 80c2-19 13-29 28-29s26 10 28 29' fill='%237e8b86'/%3E%3C/svg%3E";
 }
@@ -183,18 +185,32 @@ export function ProfileMenu({ onSettings, supportUrl, user = null, settings = nu
           {profileEditor ? (
             <div className="profile-editor">
               <div className="profile-menu-heading">
-                <strong>Edit profile</strong>
-                <button aria-label="Close profile editor" onClick={() => setProfileEditor(false)}><X size={16} /></button>
+                <strong>Choose an avatar</strong>
+                <button aria-label="Close avatar picker" onClick={() => setProfileEditor(false)}><X size={16} /></button>
               </div>
-              <label>
+              {/* Signed-in listeners are named by their account, so only guests pick a name here. */}
+              {!user && <label>
                 Display name
                 <input value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
-              </label>
-              <div className="profile-avatar-picker">
-                <img src={avatarUrl(seed)} alt="Profile avatar preview" onError={fallbackAvatar} />
-                <button onClick={() => setSeed(`michoplay-${crypto.randomUUID()}`)}>New avatar</button>
+              </label>}
+              <div className="profile-avatar-grid" role="radiogroup" aria-label="Profile avatar">
+                {(avatarChoices.includes(seed) ? avatarChoices : [seed, ...avatarChoices]).map((choice) => (
+                  <button
+                    key={choice}
+                    role="radio"
+                    aria-checked={choice === seed}
+                    aria-label={`Avatar ${choice}`}
+                    className={choice === seed ? "is-selected" : ""}
+                    onClick={() => setSeed(choice)}
+                  >
+                    <img src={avatarUrl(choice)} alt="" onError={fallbackAvatar} />
+                  </button>
+                ))}
               </div>
-              <button className="profile-save-button" onClick={saveProfile}>Save profile</button>
+              <div className="profile-editor-actions">
+                <button onClick={() => setSeed(`michoplay-${crypto.randomUUID()}`)}>Surprise me</button>
+                <button className="profile-save-button" onClick={saveProfile}>Save</button>
+              </div>
             </div>
           ) : (
             <>
@@ -212,8 +228,8 @@ export function ProfileMenu({ onSettings, supportUrl, user = null, settings = nu
                 }}>
                   <img className="profile-menu-account-avatar" src={avatarUrl(seed)} alt="" onError={fallbackAvatar} />
                   <span className="profile-menu-account-copy">
-                    <strong>{dashboardBusy ? "Opening account…" : authBusy ? "Connecting account…" : user ? user.name : "Sign in"}</strong>
-                    <small>{user ? user.email : "Sync your library across devices"}</small>
+                    <strong>{dashboardBusy ? "Opening account…" : authBusy ? "Connecting account…" : user ? user.name : name}</strong>
+                    <small>{user ? user.email : "Sign in to sync your library"}</small>
                   </span>
                   {dashboardBusy ? <LoaderCircle className="profile-auth-spinner" size={15} /> : <ExternalLink size={15} />}
                 </button>
@@ -236,7 +252,7 @@ export function ProfileMenu({ onSettings, supportUrl, user = null, settings = nu
                   </button>
                 ) : user && syncError && <p className="profile-menu-notice" role="status">{syncError}</p>}
               </div>
-              <button role="menuitem" onClick={() => setProfileEditor(true)}><span>Profile</span></button>
+              <button role="menuitem" onClick={() => setProfileEditor(true)}><span>Change avatar</span></button>
               <button role="menuitem" onClick={() => { void openUrl(supportUrl); setOpen(false); }}>
                 <span>Support</span><ExternalLink size={15} />
               </button>

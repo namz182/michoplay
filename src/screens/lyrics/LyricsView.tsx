@@ -38,11 +38,19 @@ function parseLrc(text: string): Line[] {
     .map((line, index, all) => ({ ...line, endMs: all[index + 1]?.timeMs ?? Number.MAX_SAFE_INTEGER }));
 }
 
-function groupStanzas(lines: Line[], targetSize: number) {
-  const stanzas: Line[][] = [];
-  for (let index = 0; index < lines.length; index += targetSize) stanzas.push(lines.slice(index, index + targetSize));
+// Stanzas hold line *indices*, and `phraseOfLine` maps back the other way, so
+// locating the on-screen phrase is a lookup rather than a scan. Resolving it by
+// object identity cost O(lines²) on every word boundary, which is what made the
+// kinetic and assembly modes stutter on long lyrics.
+function groupStanzas(lineCount: number, targetSize: number) {
+  const stanzas: number[][] = [];
+  for (let index = 0; index < lineCount; index += targetSize) {
+    stanzas.push(Array.from({ length: Math.min(targetSize, lineCount - index) }, (_, offset) => index + offset));
+  }
   if (stanzas.length > 1 && stanzas[stanzas.length - 1].length === 1) stanzas[stanzas.length - 2].push(...stanzas.pop()!);
-  return stanzas;
+  const phraseOfLine = new Int32Array(lineCount);
+  stanzas.forEach((stanza, phraseIndex) => { for (const line of stanza) phraseOfLine[line] = phraseIndex; });
+  return { stanzas, phraseOfLine };
 }
 
 function lineWords(line: Line, positionMs: number, offsetMs: number) {
@@ -147,49 +155,46 @@ const LyricsLineList = memo(function LyricsLineList({
   </div>;
 });
 
-function KineticLyrics({
+const KineticLyrics = memo(function KineticLyrics({
   lines, active, positionMs, displayOffsetMs,
 }: {
   lines: Line[]; active: number; positionMs: number; displayOffsetMs: number;
 }) {
-  const phrases = useMemo(() => groupStanzas(lines, 2), [lines]);
-  const phraseIndex = Math.max(0, phrases.findIndex((phrase) => phrase.some((line) => lines.indexOf(line) === active)));
-  const phrase = phrases[phraseIndex] ?? [];
+  const { stanzas, phraseOfLine } = useMemo(() => groupStanzas(lines.length, 2), [lines.length]);
+  const phraseIndex = active >= 0 ? phraseOfLine[active] : 0;
+  const phrase = stanzas[phraseIndex] ?? [];
 
   return <div className="lyrics-presentation lyrics-kinetic" aria-live="polite">
-    <article className="lyrics-kinetic-phrase" key={`${phraseIndex}-${phrase[0]?.timeMs ?? 0}`}>
-      {phrase.map((line) => {
-        const lineIndex = lines.indexOf(line);
-        return <p className={lineIndex === active ? "active" : ""} key={line.timeMs}>
-          {lineWords(line, positionMs, displayOffsetMs)}
-        </p>;
-      })}
+    <article className="lyrics-kinetic-phrase" key={`${phraseIndex}-${lines[phrase[0]]?.timeMs ?? 0}`}>
+      {phrase.map((lineIndex) => <p className={lineIndex === active ? "active" : ""} key={lineIndex}>
+        {lineWords(lines[lineIndex], positionMs, displayOffsetMs)}
+      </p>)}
     </article>
   </div>;
-}
+});
 
-function AssemblyLyrics({
+const AssemblyLyrics = memo(function AssemblyLyrics({
   lines, active, positionMs, displayOffsetMs,
 }: {
   lines: Line[]; active: number; positionMs: number; displayOffsetMs: number;
 }) {
-  const phrases = useMemo(() => groupStanzas(lines, 2), [lines]);
-  const phraseIndex = Math.max(0, phrases.findIndex((phrase) => phrase.some((line) => lines.indexOf(line) === active)));
-  const phrase = phrases[phraseIndex] ?? [];
+  const { stanzas, phraseOfLine } = useMemo(() => groupStanzas(lines.length, 2), [lines.length]);
+  const phraseIndex = active >= 0 ? phraseOfLine[active] : 0;
+  const phrase = stanzas[phraseIndex] ?? [];
 
   return <div className="lyrics-presentation lyrics-assembly" aria-live="polite">
-    <article className="lyrics-assembly-phrase" key={`${phraseIndex}-${phrase[0]?.timeMs ?? 0}`}>
-      {phrase.map((line, lineIndex) => {
-        const lineIndexInTrack = lines.indexOf(line);
+    <article className="lyrics-assembly-phrase" key={`${phraseIndex}-${lines[phrase[0]]?.timeMs ?? 0}`}>
+      {phrase.map((lineIndex, phrasePosition) => {
+        const line = lines[lineIndex];
         const words = line.words.length
           ? line.words
           : [{ text: line.text || "♪", startMs: line.timeMs, endMs: line.endMs }];
-        return <p className={lineIndexInTrack === active ? "active" : lineIndexInTrack < active ? "past" : ""} key={line.timeMs}>
+        return <p className={lineIndex === active ? "active" : lineIndex < active ? "past" : ""} key={lineIndex}>
           {words.map((word, wordIndex) => {
             const activeWord = positionMs >= word.startMs + displayOffsetMs && positionMs < word.endMs + displayOffsetMs;
             const pastWord = positionMs >= word.endMs + displayOffsetMs;
             const style = {
-              "--word-entry-delay": `${Math.min(180, (lineIndex * 5 + wordIndex) * 26)}ms`,
+              "--word-entry-delay": `${Math.min(180, (phrasePosition * 5 + wordIndex) * 26)}ms`,
             } as CSSProperties;
             return <span className={`lyrics-assembly-word ${activeWord ? "active" : pastWord ? "past" : ""}`} style={style} key={`${word.startMs}-${wordIndex}`}>{word.text}{wordIndex < words.length - 1 ? " " : ""}</span>;
           })}
@@ -197,7 +202,7 @@ function AssemblyLyrics({
       })}
     </article>
   </div>;
-}
+});
 
 export function LyricsView({
   track, text, positionMs, isPlaying = false, offsetMs = 0, source, loading = false,
